@@ -1,0 +1,20 @@
+# Local files
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+AGENTS.md
+__pycache__/
+*.pyc
+
+# Rebuildable files. The root HTML files and ZIP are the portable demo.
+node_modules/
+prototype/dist/
+prototype/offline/
+prototype/.vite/
+coverage/
