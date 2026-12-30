@@ -511,8 +511,9 @@ export function ExternalWindow({
       style={style}
       data-work-window
       data-edge-state={edgeState}
-      className={`ext-window edge-${edgeState} ${hot ? 'ext-hot' : ''} ${dragging ? 'ext-active' : ''} ${detached ? 'ext-detached' : ''}`}
+      className={`ext-window edge-${edgeState} ${working ? 'ext-scanning' : ''} ${hot ? 'ext-hot' : ''} ${dragging ? 'ext-active' : ''} ${detached ? 'ext-detached' : ''}`}
     >
+      {working && <div className="ext-scan-beam" aria-hidden="true" />}
       {/* External Desktop App Switcher Bar (3 real apps) */}
       <div className="ext-tabs">
         <WindowLights />
@@ -675,7 +676,7 @@ export function ExternalWindow({
               />
               <span className="edge-pill-text">
                 {working
-                  ? '正在整理新内容…'
+                  ? '正在核对原稿…'
                   : edgeState === 'updated'
                     ? '有新内容，暂不影响原稿'
                     : connectedTab.live

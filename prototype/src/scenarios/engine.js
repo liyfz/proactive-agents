@@ -33,9 +33,27 @@ export function themeStyle(c) {
 }
 
 export const ALERT_LEVELS = [
-  { id: 0, label: '只默默记下', desc: '不打断你；有新内容自动写进「实时资料备忘」，侧栏任务名变绿，空了再看。' },
-  { id: 1, label: '影响结论时提醒我', desc: '普通更新自动记进备忘；只有动摇原稿结论时，才变红并主动提醒你核对。' },
-  { id: 2, label: '有新变化就提醒我', desc: '只要你交给 Kimi 的外部页面或文件夹有新内容，立刻提醒你查看。' },
+  {
+    id: 0,
+    label: '只默默记下',
+    shortLabel: '静默备忘',
+    shortHint: '只记进备忘，不打扰',
+    desc: '不打断你；有新内容自动写进「实时资料备忘」，侧栏任务名变绿，空了再看。',
+  },
+  {
+    id: 1,
+    label: '影响结论时提醒我',
+    shortLabel: '影响结论时',
+    shortHint: '动摇假设才红光提醒',
+    desc: '普通更新自动记进备忘；只有动摇原稿结论时，才变红并主动提醒你核对。',
+  },
+  {
+    id: 2,
+    label: '有新变化就提醒我',
+    shortLabel: '有新变化就',
+    shortHint: '一有更新立刻提醒',
+    desc: '只要你交给 Kimi 的外部页面或文件夹有新内容，立刻提醒你查看。',
+  },
 ];
 
 function clone(v) {

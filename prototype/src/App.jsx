@@ -5,12 +5,17 @@ import {
   MessageCircleMore,
   PanelLeft,
   Folder,
+  FolderOpen,
   FileText,
   FileSpreadsheet,
+  Globe,
+  BookOpen,
+  Plus,
   ChevronDown,
   ChevronRight,
   ArrowRight,
   ArrowLeft,
+  ArrowUp,
   Play,
   Pause,
   RotateCcw,
@@ -98,7 +103,7 @@ function TaskColorPicker({ taskIdx, palette, onPick, orbTheme, onPickTheme }) {
         title="切换小球颜色与随境外观"
         onClick={() => setOpen((v) => !v)}
       >
-        <Orb size={19} color={COLORS[current].key} theme={orbTheme} trackCursor={false} />
+        <Orb size={22} color={COLORS[current].key} theme={orbTheme} trackCursor={false} />
         <ChevronDown size={13} />
       </button>
       {open && (
@@ -268,6 +273,12 @@ export function App() {
   const [whisper, setWhisper] = useState('');
   const [autoDemo, setAutoDemo] = useState(null);
   const [swipeOffset, setSwipeOffset] = useState(0);
+  const [composerText, setComposerText] = useState('');
+  const [chatExtras, setChatExtras] = useState({ investing: [], research: [] });
+  const [memoFlash, setMemoFlash] = useState(false);
+
+  const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
+  const showShowcaseLink = !isEmbedded && typeof window !== 'undefined' && window.location.protocol !== 'file:';
 
   const swipeStartRef = useRef(null);
   const landingRef = useRef(null);
@@ -275,6 +286,8 @@ export function App() {
   const toastTimer = useRef(0);
   const whisperTimer = useRef(0);
   const demoTimer = useRef(0);
+  const memoFlashTimer = useRef(0);
+  const prevMemoCountRef = useRef(1);
   const readTimers = useRef({});
   const worldsRef = useRef(worlds);
   worldsRef.current = worlds;
@@ -286,6 +299,39 @@ export function App() {
   const primaryColorObj = COLORS[palette[0]];
   const currentColorObj = COLORS[palette[st.activeTask]];
   const siblingDocId = scenario.tasks[1]?.siblingDocId;
+
+  // Trigger a gentle emerald shimmer on the sidebar Live Memo row whenever a new auto-note lands
+  useEffect(() => {
+    const len = st.autoNotes.length;
+    if (len > prevMemoCountRef.current) {
+      setMemoFlash(true);
+      clearTimeout(memoFlashTimer.current);
+      memoFlashTimer.current = setTimeout(() => setMemoFlash(false), 950);
+    }
+    prevMemoCountRef.current = len;
+  }, [st.autoNotes.length, scenarioId]);
+
+  function handleComposerSend(customPrompt) {
+    const q = (customPrompt ?? composerText).trim();
+    if (!q) return;
+    setComposerText('');
+    const connList = Object.keys(st.connected).map((k) => {
+      const tm = scenario.tabs.find((t) => t.id === k);
+      return tm ? `${tm.appName} ${tm.label}` : k;
+    });
+    let reply = '';
+    if (st.evaluation?.status === 'impact') {
+      reply = `目前已从 ${connList.join('、')} 检测到关键变化：「${st.evaluation.headline}」。受影响的正式文档与同项目「${scenario.tasks[1].name}」修改建议已经准备好，点击上方卡片即可在窗内对照确认。`;
+    } else if (connList.length > 0) {
+      reply = `${st.evaluation?.crossSourceSummary || `已接入 ${connList.join('、')}，共自动整理 ${st.autoNotes.length} 条进「实时资料备忘」。`} 目前核心假设仍稳固，有关键变化时会立刻提醒你。`;
+    } else {
+      reply = `目前我已记住底稿里的核心假设，尚未连接右侧外部资料。你可以直接把卡片旁的冬雪小球拖到右侧 ${scenario.tabs.map((t) => t.appName).join(' / ')}，我就会自动帮你盯着新动态。`;
+    }
+    setChatExtras((prev) => ({
+      ...prev,
+      [scenarioId]: [...(prev[scenarioId] || []), { id: `q-${Date.now()}`, q, a: reply }],
+    }));
+  }
 
   function patchWorld(targetId, updater) {
     setWorlds((prev) => ({
@@ -402,10 +448,7 @@ export function App() {
     });
 
     if (!hasConnected) {
-      showToast('Kimi 已就绪，把小球拖到右侧网页、文档或文件夹就能帮你看');
-    } else {
-      const tMeta = SCENARIOS[targetId].tabs.find((t) => t.id === firstTab);
-      showToast(`已开始帮盯「${tMeta?.appName} · ${tMeta?.fullLabel || tMeta?.label}」，现在可切去紫色任务`);
+      showToast('把小球拖到右侧网页、文档或文件夹即可让 Kimi 帮看');
     }
   }
 
@@ -563,10 +606,6 @@ export function App() {
 
         if (auto && !interrupted && cur.activeTask !== 0) {
           showWhisper(`已自动把「${tabLabel}」的常规更新记进「实时资料备忘」，暂不影响原稿。`);
-        } else if (!auto && !interrupted) {
-          showToast(`已接入「${appName} · ${tabLabel}」，左侧「实时资料备忘」已自动更新`);
-        } else if (interrupted && cur.activeTask !== 0) {
-          showToast('发现影响结论的关键变化，可随时打开核对');
         }
 
         return {
@@ -584,7 +623,7 @@ export function App() {
           },
         };
       });
-    }, auto ? 300 : 460);
+    }, auto ? 440 : 480);
   }
 
   function updateExternal(tabId, nextData, targetId = scenarioId) {
@@ -853,6 +892,8 @@ export function App() {
     setDrawer('');
     setWhisper('');
     setSwipeOffset(0);
+    setComposerText('');
+    setChatExtras((prev) => ({ ...prev, [scenarioId]: [] }));
     patchWorld(scenarioId, createScenarioState(scenarioId));
     showToast('已重置到初始状态');
   }
@@ -1109,6 +1150,123 @@ export function App() {
     st.evaluation?.status === 'impact' && !st.siblingSynced && st.evaluation.impacts.some((i) => i.id === siblingDocId),
   );
 
+  // Two-way bridge with Showcase Hero interactive 1-2-3-4 stepper
+  const heroJumpRef = useRef(null);
+  heroJumpRef.current = (step) => {
+    const targetId = scenarioId;
+    const sc = SCENARIOS[targetId];
+    const firstTab = sc.tabs[0].id;
+    stopAutoDemo();
+    clearTimeout(toastTimer.current);
+    setToast('');
+    if (step === 1) {
+      setDrawer('');
+      setWhisper('');
+      patchWorld(targetId, {
+        ...createScenarioState(targetId),
+        activeTask: 0,
+        agentPhase: 'configuring',
+      });
+    } else if (step === 2) {
+      setDrawer('');
+      setWhisper('');
+      const fresh = createScenarioState(targetId);
+      patchWorld(targetId, {
+        ...fresh,
+        activeTask: 0,
+        activeTab: firstTab,
+        agentPhase: 'working',
+      });
+      readTab(firstTab, fresh.external[firstTab], false, targetId, true);
+    } else if (step === 3) {
+      setDrawer('');
+      const fresh = createScenarioState(targetId);
+      patchWorld(targetId, {
+        ...fresh,
+        agentPhase: 'working',
+        activeTask: 1,
+        activeTab: firstTab,
+        connected: {
+          [firstTab]: {
+            snapshot: JSON.parse(JSON.stringify(fresh.external[firstTab])),
+            live: true,
+            lastChecked: nowLabel(),
+          },
+        },
+      });
+      setTimeout(() => simulateNoise(firstTab, targetId), 200);
+      setTimeout(() => simulateImpact(firstTab, targetId), 1150);
+    } else if (step === 4) {
+      const curWorld = worldsRef.current[targetId];
+      if (curWorld.evaluation?.status !== 'impact') {
+        const fresh = createScenarioState(targetId);
+        patchWorld(targetId, {
+          ...fresh,
+          agentPhase: 'working',
+          activeTab: firstTab,
+          connected: {
+            [firstTab]: {
+              snapshot: JSON.parse(JSON.stringify(fresh.external[firstTab])),
+              live: true,
+              lastChecked: nowLabel(),
+            },
+          },
+        });
+        setTimeout(() => {
+          simulateImpact(firstTab, targetId);
+          setTimeout(() => setDrawer('review'), 560);
+        }, 80);
+      } else {
+        setDrawer('review');
+      }
+    }
+  };
+
+  // Smoothly scroll the setup card into view when activated (especially helpful in compact/embedded heights)
+  useEffect(() => {
+    if (st.agentPhase !== 'configuring') return;
+    const t = window.setTimeout(() => {
+      document.querySelector('[data-config-panel]')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [st.agentPhase, scenarioId]);
+
+  useEffect(() => {
+    if (!isEmbedded) return;
+    const onMessage = (e) => {
+      if (e.data?.type === 'kimi-hero-step' && typeof e.data.step === 'number') {
+        heroJumpRef.current?.(e.data.step);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [isEmbedded]);
+
+  useEffect(() => {
+    if (!isEmbedded || !window.parent) return;
+    const step1Done = st.agentPhase !== 'idle';
+    const step2Done = connectedKeys.length > 0;
+    const step3Done = Boolean(st.hasQuietUpdate || st.evaluation?.status === 'impact');
+    const step4Done = Boolean(drawer === 'review' || hasApplied);
+    const activeStep = step4Done
+      ? 4
+      : isUrgent || step3Done
+        ? 3
+        : step2Done
+          ? 2
+          : step1Done
+            ? 1
+            : 0;
+    window.parent.postMessage(
+      {
+        type: 'kimi-state-sync',
+        activeStep,
+        done: { 1: step1Done, 2: step2Done, 3: step3Done, 4: step4Done },
+      },
+      '*',
+    );
+  }, [isEmbedded, st.agentPhase, connectedKeys.length, st.hasQuietUpdate, st.evaluation?.status, isUrgent, drawer, hasApplied]);
+
   const externalView = (
     <ExternalWindow
       style={primaryTheme}
@@ -1142,7 +1300,7 @@ export function App() {
 
   return (
     <div
-      className={`app-shell ${demoFocus ? `demo-focus-${demoFocus}` : ''}`.trim()}
+      className={`app-shell ${isEmbedded ? 'is-embedded' : ''} ${demoFocus ? `demo-focus-${demoFocus}` : ''}`.trim()}
       style={currentTheme}
       onPointerDownCapture={(e) => {
         if (autoDemo && !e.target.closest('[data-autoplay]') && !e.target.closest('[data-demo-bar]')) {
@@ -1150,8 +1308,8 @@ export function App() {
         }
       }}
     >
-      {/* Minimal Top Bar */}
-      <header className="global-bar">
+      {/* Minimal Floating Top Strip (no heavy chrome bar) */}
+      <header className={`global-bar floating ${isEmbedded ? 'is-embedded' : ''}`}>
         <div className="global-left">
           <div className="brand-lockup">
             <img src={logo} alt="Kimi" />
@@ -1182,6 +1340,12 @@ export function App() {
         </div>
 
         <div className="global-right">
+          {showShowcaseLink && (
+            <a href="./showcase.html" className="top-btn ghost-link">
+              <ArrowLeft size={13} />
+              <span>设计展示</span>
+            </a>
+          )}
           <button
             type="button"
             data-autoplay
@@ -1252,7 +1416,7 @@ export function App() {
               <button
                 type="button"
                 data-open-auto-notes
-                className={`rail-row doc auto-memo ${st.autoNotes.length > 1 ? 'has-live' : ''}`}
+                className={`rail-row doc auto-memo ${st.autoNotes.length > 1 ? 'has-live' : ''} ${memoFlash ? 'just-updated' : ''}`}
                 title="每接入或检测到新资料，Kimi 自动整理到这里"
                 onClick={() => setDrawer('docs')}
               >
@@ -1285,28 +1449,28 @@ export function App() {
                     <span className={`task-dot ${blinkingDot ? 'dot-working' : ''}`} />
                     <span className="task-name-text">{task.name}</span>
                     {isPrimary && primaryTextStatus === 'urgent' && (
-                      <em className="status-tag urgent">待确认</em>
+                      <em className="status-tag urgent" title="外部变化动摇核心假设，需你确认">
+                        待确认
+                      </em>
                     )}
                     {isPrimary && primaryTextStatus === 'updated' && (
-                      <em className="status-tag updated">已记</em>
+                      <em className="status-tag updated" title="常规更新已自动记进实时备忘，未打扰你">
+                        已记
+                      </em>
                     )}
                     {!isPrimary && st.siblingSynced && (
-                      <em className="status-tag updated">已联动</em>
+                      <em className="status-tag updated" title="已随主任务联动更新">
+                        已联动
+                      </em>
                     )}
                     {!isPrimary && !st.siblingSynced && isUrgent && (
-                      <em className="status-tag ripple">待联动</em>
+                      <em className="status-tag ripple" title="同项目主任务结论有变，建议同步此关联任务">
+                        待联动
+                      </em>
                     )}
                   </button>
                 );
               })}
-
-              <div className="rail-legend">
-                <span>
-                  <i className="leg-dot blink" /> 帮看中
-                </span>
-                <span className="leg-green">绿字·已记</span>
-                <span className="leg-red">红字·需确认</span>
-              </div>
             </aside>
           )}
 
@@ -1385,9 +1549,20 @@ export function App() {
                     <p className="reply-sub">{scenario.introSubtitle}</p>
 
                     <div
-                      className={`message-card-wrap ${isCardHighlighted ? 'is-highlighted' : ''} ${isUrgent ? 'is-urgent' : ''}`}
+                      className={`message-card-wrap ${isCardHighlighted ? 'is-highlighted' : ''} ${isUrgent ? 'is-urgent' : ''} ${st.agentPhase === 'idle' ? 'can-peek' : ''}`}
                       data-conclusion-card
                     >
+                      {st.agentPhase === 'idle' && (
+                        <button
+                          type="button"
+                          className="hover-peek-orb"
+                          aria-label="唤醒 Kimi 小球"
+                          title="点我或左滑卡片，让 Kimi 帮你持续盯着"
+                          onClick={() => activateAgent()}
+                        >
+                          <Orb size={38} state="peek" color={primaryColorObj.key} theme={orbTheme} />
+                        </button>
+                      )}
                       {isCardHighlighted && (
                         <div className="edge-orb-anchor">
                           <DraggableOrb
@@ -1512,7 +1687,7 @@ export function App() {
                       </div>
                     </div>
 
-                    {/* STATE 02: Plain-Language Everyday Setup Card */}
+                    {/* STATE 02: Clean Stacked Tactile Setup Card (Zero Overflow) */}
                     {st.agentPhase === 'configuring' && (
                       <div className="config-panel" data-config-panel>
                         <div className="config-head">
@@ -1526,79 +1701,111 @@ export function App() {
                           </button>
                         </div>
 
-                        <div className="config-row">
-                          <span className="cfg-k">能看哪些资料</span>
-                          <div className="cfg-v">
-                            <span className="cfg-chip fixed">
-                              <Check size={11} /> 本项目底稿
+                        {/* Section 1: Interactive Source Scope */}
+                        <div className="cfg-block">
+                          <div className="cfg-block-head">
+                            <span className="cfg-k">能看哪些资料</span>
+                            <span className="cfg-sub">点选或把左边小球拖到右侧</span>
+                          </div>
+                          <div className="cfg-source-grid">
+                            <span className="cfg-chip fixed" title="始终参考本项目初稿">
+                              <Check size={11} /> 底稿
                             </span>
-                            {connectedKeys.map((k) => {
-                              const tm = scenario.tabs.find((t) => t.id === k);
+                            {scenario.tabs.map((tab) => {
+                              const isConn = Boolean(st.connected[tab.id]);
+                              const TabIc =
+                                tab.appType === 'browser'
+                                  ? Globe
+                                  : tab.appType === 'docs'
+                                    ? FileText
+                                    : tab.appType === 'obsidian'
+                                      ? BookOpen
+                                      : FolderOpen;
                               return (
-                                <span key={k} className="cfg-chip linked">
-                                  <Link2 size={11} /> {tm?.appName} · {tm?.label}
-                                </span>
+                                <button
+                                  key={tab.id}
+                                  type="button"
+                                  className={`cfg-source-pill ${isConn ? 'on' : ''}`}
+                                  aria-pressed={isConn}
+                                  onClick={() => {
+                                    patchWorld(scenarioId, { activeTab: tab.id });
+                                    if (isConn) removeSource(tab.id);
+                                    else readTab(tab.id, undefined, false, scenarioId, true);
+                                  }}
+                                >
+                                  <TabIc size={12} />
+                                  <span>
+                                    {tab.appName} {tab.label}
+                                  </span>
+                                  {isConn ? <Check size={11} /> : <Plus size={11} className="cfg-plus" />}
+                                </button>
                               );
                             })}
-                            {connectedKeys.length === 0 && (
-                              <span className="cfg-hint">← 把左边小球拖到右侧，就只看那一页</span>
-                            )}
                           </div>
                         </div>
 
-                        <div className="config-row">
-                          <span className="cfg-k">什么算重要</span>
-                          <div className="cfg-v">
-                            <PersonalRulesBar rules={st.rules} onToggleRule={toggleRule} />
+                        {/* Section 2: 3-Column Visual Alert Policy Cards + Trigger Rules */}
+                        <div className="cfg-block">
+                          <div className="cfg-block-head">
+                            <span className="cfg-k">什么时候提醒我</span>
+                            <span className="cfg-sub">随时可在顶部「权限」里改</span>
                           </div>
-                        </div>
-
-                        <div className="config-row">
-                          <span className="cfg-k">可自动整理</span>
-                          <div className="cfg-v">
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={st.autoUpdateNotes}
-                              className="cfg-switch-btn"
-                              onClick={() =>
-                                patchWorld(scenarioId, (c) => ({ ...c, autoUpdateNotes: !c.autoUpdateNotes }))
-                              }
-                            >
-                              <span>普通更新自动写进「实时资料备忘」（正式文档改前问我）</span>
-                              <span className="switch" />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="config-row">
-                          <span className="cfg-k">怎么提醒我</span>
-                          <div className="cfg-v">
-                            <div className="seg-inline">
-                              {ALERT_LEVELS.map((lv) => (
+                          <div className="cfg-alert-grid">
+                            {ALERT_LEVELS.map((lv) => {
+                              const active = st.alertLevel === lv.id;
+                              return (
                                 <button
                                   key={lv.id}
                                   type="button"
-                                  aria-pressed={st.alertLevel === lv.id}
+                                  className={`cfg-alert-card lv-${lv.id} ${active ? 'active' : ''}`}
+                                  aria-pressed={active}
                                   onClick={() => patchWorld(scenarioId, { alertLevel: lv.id })}
                                 >
-                                  {lv.label}
+                                  <div className="cfg-alert-top">
+                                    <i className={`cfg-lv-dot lv-${lv.id}`} />
+                                    <b>{lv.shortLabel}</b>
+                                  </div>
+                                  <small>{lv.shortHint}</small>
                                 </button>
-                              ))}
-                            </div>
+                              );
+                            })}
                           </div>
+
+                          {st.alertLevel !== 2 && (
+                            <div className="cfg-rules-box">
+                              <span className="cfg-rules-tag">判断标准</span>
+                              <PersonalRulesBar rules={st.rules} onToggleRule={toggleRule} />
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Section 3: Crisp 1-Line Auto-Memo & Write Boundary */}
+                        <div className="cfg-boundary-strip">
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={st.autoUpdateNotes}
+                            className="cfg-switch-btn"
+                            onClick={() =>
+                              patchWorld(scenarioId, (c) => ({ ...c, autoUpdateNotes: !c.autoUpdateNotes }))
+                            }
+                          >
+                            <div className="cfg-boundary-copy">
+                              <b>常规变化自动记进备忘</b>
+                              <small>
+                                <ShieldCheck size={11} /> 正式文档改前必问
+                              </small>
+                            </div>
+                            <span className="switch" />
+                          </button>
                         </div>
 
                         <div className="config-foot">
-                          {connectedKeys.length === 0 && (
-                            <button
-                              type="button"
-                              className="btn-soft"
-                              onClick={() => readTab(st.activeTab, undefined, false, scenarioId, true)}
-                            >
-                              <Link2 size={13} /> 先帮看右侧当前页
-                            </button>
-                          )}
+                          <span className="cfg-foot-meta">
+                            {connectedKeys.length > 0
+                              ? `已选 ${connectedKeys.length} 处外部资料`
+                              : '可先开启，稍后再拖球补充资料'}
+                          </span>
                           <button
                             type="button"
                             data-start-agent
@@ -1733,6 +1940,19 @@ export function App() {
                         </div>
                       </>
                     )}
+
+                    {/* Live interactive follow-up Q&A replies triggered from bottom Kimi composer */}
+                    {(chatExtras[scenarioId] || []).map((turn) => (
+                      <div key={turn.id} className="live-chat-turn">
+                        <div className="user-msg-wrap compact">
+                          <div className="user-bubble">{turn.q}</div>
+                        </div>
+                        <div className="live-kimi-answer">
+                          <img src={logo} alt="" />
+                          <p>{turn.a}</p>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               ) : (
@@ -1859,6 +2079,42 @@ export function App() {
                 </div>
               )}
             </div>
+
+            {/* Restrained Kimi Work Bottom Composer */}
+            <form
+              className="kimi-composer-wrap"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleComposerSend();
+              }}
+            >
+              <div className="kimi-composer">
+                <input
+                  type="text"
+                  data-composer-input
+                  value={composerText}
+                  onChange={(e) => setComposerText(e.target.value)}
+                  placeholder="继续问 Kimi，或拖上方小球去右侧外部应用…"
+                  aria-label="给 Kimi 发送消息"
+                />
+                <button
+                  type="button"
+                  className="composer-quick-chip"
+                  data-composer-quick
+                  onClick={() => handleComposerSend('汇总一下目前所有已同步的外部线索')}
+                >
+                  汇总外部线索
+                </button>
+                <button
+                  type="submit"
+                  className="composer-send"
+                  aria-label="发送"
+                  disabled={!composerText.trim()}
+                >
+                  <ArrowUp size={14} />
+                </button>
+              </div>
+            </form>
           </div>
 
           {drawer && (

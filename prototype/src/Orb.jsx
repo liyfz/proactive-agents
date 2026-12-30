@@ -28,6 +28,7 @@ export function Orb({
   state = 'idle',
   color = 'blue', // 'blue' | 'purple' | 'teal' | 'orange'
   theme = 'winter', // 'winter' | 'christmas' | 'night' | 'clear' | 'auto'
+  shiverNonce = 0,
   trackCursor = true,
   className = '',
 }) {
@@ -35,17 +36,18 @@ export function Orb({
   const hostRef = useRef(null);
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
   const [blinking, setBlinking] = useState(false);
-  const [shivering, setShivering] = useState(false);
+  const [snowStage, setSnowStage] = useState('full'); // 'full' | 'shaking' | 'building'
+  const [snowCycle, setSnowCycle] = useState(0);
   const [yawning, setYawning] = useState(false);
 
   const activeTheme = resolveOrbTheme(theme);
-  const showDecor = size >= 24 && activeTheme !== 'clear';
+  const showDecor = size >= 22 && activeTheme !== 'clear';
   const isRelaxed = state === 'idle' || state === 'peek' || state === 'updated';
   const showSleepy = showDecor && activeTheme === 'night' && isRelaxed;
   const showWinter = showDecor && activeTheme === 'winter';
   const showChristmas = showDecor && activeTheme === 'christmas';
+  const shivering = showWinter && snowStage === 'shaking';
 
-  // Kimi official luminous velvety palettes (soft outer halo + bright rim + rich core)
   const palettes = {
     blue: {
       aura: '#6eb8ff',
@@ -103,29 +105,37 @@ export function Orb({
     };
   }, [size, state]);
 
-  // Winter periodic playful shiver to shake off snowflakes (only in relaxed states)
+  // Winter snow accumulation & playful shiver cycle:
+  // full (cozy snow pillow) -> shaking (640ms: flings snow off in puffs) -> building (5.4s: clean head slowly re-accumulates snow) -> full
   useEffect(() => {
-    if (!showWinter || !isRelaxed || size < 28) {
-      setShivering(false);
+    if (!showWinter || !isRelaxed || size < 24) {
+      setSnowStage('full');
       return;
     }
-    let t1 = 0;
-    let t2 = 0;
-    const schedule = () => {
-      t1 = window.setTimeout(() => {
-        setShivering(true);
-        t2 = window.setTimeout(() => {
-          setShivering(false);
-          schedule();
-        }, 620);
-      }, 4200 + Math.random() * 2400);
-    };
-    schedule();
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-    };
-  }, [showWinter, isRelaxed, size]);
+    let t = 0;
+    if (snowStage === 'full') {
+      t = window.setTimeout(() => {
+        setSnowStage('shaking');
+      }, 3000 + Math.random() * 1800);
+    } else if (snowStage === 'shaking') {
+      t = window.setTimeout(() => {
+        setSnowCycle((c) => c + 1);
+        setSnowStage('building');
+      }, 640);
+    } else if (snowStage === 'building') {
+      t = window.setTimeout(() => {
+        setSnowStage('full');
+      }, 5450);
+    }
+    return () => clearTimeout(t);
+  }, [showWinter, isRelaxed, size, snowStage]);
+
+  // Manual shiver trigger (e.g. clicking '抖雪' or the orb in Showcase)
+  useEffect(() => {
+    if (!shiverNonce || !showWinter) return;
+    setSnowCycle((c) => c + 1);
+    setSnowStage('shaking');
+  }, [shiverNonce, showWinter]);
 
   // Late-night gentle yawn cycle (snaps awake immediately when working/urgent)
   useEffect(() => {
@@ -142,7 +152,7 @@ export function Orb({
           setYawning(false);
           schedule();
         }, 1700);
-      }, 4600 + Math.random() * 2200);
+      }, 4400 + Math.random() * 2200);
     };
     schedule();
     return () => {
@@ -151,7 +161,7 @@ export function Orb({
     };
   }, [showSleepy, size]);
 
-  // Live cursor eye tracking with gentle head-tilt feel
+  // Live cursor eye tracking
   useEffect(() => {
     if (!trackCursor || size < 28) return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
@@ -182,12 +192,14 @@ export function Orb({
   }, [trackCursor, size]);
 
   const gx = state === 'peek' ? 3.8 : state === 'working' ? 0 : gaze.x;
-  const gy = state === 'peek' ? -0.8 : state === 'dragging' ? -1.4 : gaze.y;
+  // Slightly lower eyes when wearing Santa hat so the brim sits naturally above the brow
+  const hatEyeDrop = showChristmas ? 3.6 : 0;
+  const gy = (state === 'peek' ? -0.8 : state === 'dragging' ? -1.4 : gaze.y) + hatEyeDrop;
 
   const renderEyes = () => {
     if (state === 'urgent') {
       return (
-        <g transform={`translate(${gx.toFixed(1)}, ${gy.toFixed(1)})`} className="orb-eyes-urgent">
+        <g transform={`translate(${gx.toFixed(1)}, ${(gy - hatEyeDrop * 0.4).toFixed(1)})`} className="orb-eyes-urgent">
           <path d="M35 31 Q35 41 27.5 43.5 Q35 46 35 56 Q35 46 42.5 43.5 Q35 41 35 31 Z" fill="#ffffff" />
           <path d="M64 31 Q64 41 56.5 43.5 Q64 46 64 56 Q64 46 71.5 43.5 Q64 41 64 31 Z" fill="#ffffff" />
         </g>
@@ -195,7 +207,7 @@ export function Orb({
     }
     if (state === 'working') {
       return (
-        <g className="orb-eyes-working">
+        <g className="orb-eyes-working" transform={`translate(0, ${hatEyeDrop.toFixed(1)})`}>
           <rect x="28" y="42" width="16" height="5.8" rx="2.9" fill="#ffffff" />
           <rect x="56" y="42" width="16" height="5.8" rx="2.9" fill="#ffffff" />
         </g>
@@ -228,7 +240,6 @@ export function Orb({
       );
     }
 
-    // Official Kimi tall crisp rounded-pill eyes (positioned slightly high & expressive)
     const eyeH = blinking ? 2.4 : state === 'dragging' ? 22 : 19.5;
     const eyeY = 43.5 - eyeH / 2;
     const eyeW = state === 'dragging' ? 9.6 : 9.2;
@@ -239,6 +250,18 @@ export function Orb({
       </g>
     );
   };
+
+  // Helper for crisp 6-point snowflake crystal
+  const Snowflake = ({ cx, cy, r = 4.2, cls = '', stroke = '#72b8fa' }) => (
+    <g transform={`translate(${cx}, ${cy})`} className={`snow-flake ${cls}`}>
+      <g stroke={stroke} strokeWidth="1.45" strokeLinecap="round">
+        <line x1={-r} y1="0" x2={r} y2="0" />
+        <line x1={-r * 0.5} y1={-r * 0.86} x2={r * 0.5} y2={r * 0.86} />
+        <line x1={r * 0.5} y1={-r * 0.86} x2={-r * 0.5} y2={r * 0.86} />
+      </g>
+      <circle cx="0" cy="0" r={r * 0.28} fill="#ffffff" />
+    </g>
+  );
 
   return (
     <span
@@ -252,22 +275,14 @@ export function Orb({
       }}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 100 100" className="orb-svg">
+      <svg viewBox="-20 -26 140 140" className="orb-svg">
         <defs>
-          {/* Kimi official dreamy ambient halo */}
-          <radialGradient id={`aura-${uid}`} cx="50%" cy="50%" r="50%">
-            <stop offset="68%" stopColor={pal.aura} stopOpacity="0.34" />
-            <stop offset="88%" stopColor={pal.aura} stopOpacity="0.14" />
-            <stop offset="100%" stopColor={pal.aura} stopOpacity="0" />
-          </radialGradient>
-          {/* Velvety jelly core gradient */}
           <radialGradient id={`body-${uid}`} cx="38%" cy="32%" r="68%" fx="34%" fy="26%">
             <stop offset="0%" stopColor={pal.rimTop} />
             <stop offset="44%" stopColor={pal.core} />
             <stop offset="88%" stopColor={pal.deep} />
             <stop offset="100%" stopColor={pal.rimTop} stopOpacity="0.95" />
           </radialGradient>
-          {/* Luminous rim-light bounce */}
           <radialGradient id={`rim-${uid}`} cx="56%" cy="84%" r="54%">
             <stop offset="0%" stopColor={pal.bounce} stopOpacity="0.72" />
             <stop offset="56%" stopColor={pal.core} stopOpacity="0.08" />
@@ -278,61 +293,134 @@ export function Orb({
             <stop offset="48%" stopColor="#ffffff" stopOpacity="0.08" />
             <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
           </linearGradient>
+          {/* 3D velvet Santa hat shading */}
+          <linearGradient id={`hatRed-${uid}`} x1="20%" y1="0%" x2="88%" y2="100%">
+            <stop offset="0%" stopColor="#ff5d55" />
+            <stop offset="48%" stopColor="#de2626" />
+            <stop offset="100%" stopColor="#9e1318" />
+          </linearGradient>
+          <linearGradient id={`fur-${uid}`} x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="72%" stopColor="#f3f6fb" />
+            <stop offset="100%" stopColor="#d9e3f2" />
+          </linearGradient>
+          {/* Fluffy snow mound shading */}
+          <linearGradient id={`snowCap-${uid}`} x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="68%" stopColor="#eef6ff" />
+            <stop offset="100%" stopColor="#c7e0fc" />
+          </linearGradient>
         </defs>
 
-        {/* Soft translucent outer Kimi halo */}
-        <circle cx="50" cy="50" r="54" fill={`url(#aura-${uid})`} className="orb-halo" />
+        {/* Main velvety 3D jelly sphere (clean edge, zero outer canvas ring) */}
+        <circle cx="50" cy="50" r="47" fill={`url(#body-${uid})`} />
+        <circle cx="50" cy="50" r="46.5" fill={`url(#rim-${uid})`} />
+        <circle cx="50" cy="50" r="46" fill={`url(#sheen-${uid})`} />
+        <circle cx="50" cy="50" r="46.3" fill="none" stroke="#ffffff" strokeOpacity="0.34" strokeWidth="1.5" />
 
-        {/* Main velvety 3D jelly sphere */}
-        <circle cx="50" cy="50" r="45.5" fill={`url(#body-${uid})`} />
-        <circle cx="50" cy="50" r="45" fill={`url(#rim-${uid})`} />
-        <circle cx="50" cy="50" r="44.5" fill={`url(#sheen-${uid})`} />
-        <circle cx="50" cy="50" r="44.8" fill="none" stroke="#ffffff" strokeOpacity="0.34" strokeWidth="1.5" />
-
-        {/* Expressive eyes (snaps awake on working/urgent) */}
+        {/* Expressive eyes */}
         {renderEyes()}
 
-        {/* WINTER THEME: soft snow cap + gentle falling flakes that shake off on shiver */}
+        {/* WINTER THEME: Snow shakes off completely during shiver, then gradually accumulates back layer-by-layer */}
         {showWinter && (
-          <g className={`orb-winter-layer ${shivering ? 'shake-off' : ''}`}>
-            <path
-              d="M20 22 C28 11 45 7 63 10 C71 12 77 16 79 20 C73 17 65 21 57 18 C49 15 41 21 33 19 C27 17 23 22 20 22 Z"
-              fill="#ffffff"
-              fillOpacity="0.93"
-            />
-            <circle cx="24" cy="4" r="2.6" fill="#ffffff" className="snow-flake f1" />
-            <circle cx="77" cy="2" r="2.1" fill="#ffffff" className="snow-flake f2" />
-            <circle cx="52" cy="-5" r="2.3" fill="#e9f4ff" className="snow-flake f3" />
+          <g className={`orb-winter-layer stage-${snowStage}`}>
+            <g key={`pile-${snowCycle}-${snowStage}`} className="orb-snow-pile">
+              {/* Soft shadow under the snow mound on the sphere */}
+              <path
+                className="orb-snow-shadow"
+                d="M16 24 C29 14 67 13 83 23 C73 28 60 22 49 27 C37 22 25 29 16 24 Z"
+                fill="#0b3b94"
+                fillOpacity="0.22"
+              />
+              {/* Thin frost dusting base (appears first as snow starts settling) */}
+              <path
+                className="orb-snow-base"
+                d="M17 21 C24 12 37 8 50 8 C63 8 76 12 83 20 C82 23 76 24 70 22 C61 19 54 23 47 21 C38 19 30 24 22 23 C18 23 16 22 17 21 Z"
+                fill="#f5faff"
+                fillOpacity="0.92"
+              />
+              {/* Fluffy sculpted snow pillow plumping up snugly on the dome */}
+              <path
+                className="orb-snow-mound"
+                d="M14 21 C18 8 32 0.5 49.5 0.5 C67 0.5 81 8 85 20 C86 23 82 26 77 24 C70 20 65 25 57 22 C50 19 44 25 35 22 C28 19 23 25 16 24 C14 24 13 22 14 21 Z"
+                fill={`url(#snowCap-${uid})`}
+                stroke="#cde3fc"
+                strokeWidth="0.9"
+              />
+            </g>
+
+            {/* Flying snow fluff burst particles released on shiver */}
+            {snowStage === 'shaking' && (
+              <g key={`burst-${snowCycle}`} className="orb-snow-burst">
+                <circle cx="28" cy="14" r="4.2" fill="#ffffff" stroke="#cde3fc" strokeWidth="0.7" className="snow-puff p1" />
+                <circle cx="42" cy="8" r="3.4" fill="#eef6ff" stroke="#cde3fc" strokeWidth="0.6" className="snow-puff p2" />
+                <circle cx="52" cy="6" r="4.6" fill="#ffffff" stroke="#cde3fc" strokeWidth="0.7" className="snow-puff p3" />
+                <circle cx="68" cy="12" r="4" fill="#ffffff" stroke="#cde3fc" strokeWidth="0.7" className="snow-puff p4" />
+                <circle cx="78" cy="18" r="3.1" fill="#eef6ff" stroke="#cde3fc" strokeWidth="0.6" className="snow-puff p5" />
+                <circle cx="34" cy="18" r="2.8" fill="#ffffff" className="snow-puff p6" />
+              </g>
+            )}
+
+            {/* Continuous gently falling snowflake crystals */}
+            <g className="orb-snow-ambient">
+              <Snowflake cx={8} cy={-4} r={5.4} cls="f1" stroke="#62b0fa" />
+              <Snowflake cx={93} cy={6} r={4.6} cls="f2" stroke="#5aa8f6" />
+              <Snowflake cx={55} cy={-14} r={4.2} cls="f3" stroke="#75bdfc" />
+              <Snowflake cx={86} cy={46} r={3.6} cls="f4" stroke="#75bdfc" />
+              <circle cx="23" cy="28" r="2.1" fill="#ffffff" fillOpacity="0.9" className="snow-flake f2" />
+              <circle cx="74" cy="32" r="1.8" fill="#ffffff" fillOpacity="0.88" className="snow-flake f1" />
+            </g>
           </g>
         )}
 
-        {/* CHRISTMAS THEME: jaunty soft-shaded red velvet Santa hat with bobbing pom-pom */}
+        {/* CHRISTMAS THEME: Snug dome-wrapping 3D Santa hat with cast shadow, plush scalloped cuff & drooping tip */}
         {showChristmas && (
-          <g className="orb-santa-hat" transform="translate(0, -1)">
+          <g className="orb-santa-hat">
+            {/* Cast shadow grounded onto the sphere below the fur cuff */}
             <path
-              d="M21 21 C31 -8 58 -14 82 5 C71 8 69 16 74 20 C57 15 36 16 21 21 Z"
-              fill="#e33b3b"
+              d="M11 33 C30 22 66 21 88 32 C86 36 82 37 78 36 C60 28 33 29 17 37 C13 38 10 36 11 33 Z"
+              fill="#0b2d7a"
+              fillOpacity="0.28"
             />
+            {/* Main red velvet crown wrapping fully over the top of the sphere, flopping gently right */}
             <path
-              d="M27 17 C36 -4 56 -9 74 3 C63 4 49 7 27 17 Z"
-              fill="#ff6b6b"
-              fillOpacity="0.38"
+              d="M14 28 C18 4 36 -10 58 -10 C75 -10 88 1 95 16 C97 21 93 25 89 23 C81 17 77 12 71 14 C75 18 81 22 84 26 C64 17 34 18 14 28 Z"
+              fill={`url(#hatRed-${uid})`}
             />
+            {/* Folded crease shadow where the hat tip droops to the right */}
             <path
-              d="M17 22 C33 14 59 13 77 20 C78 24 75 27 71 26 C55 21 35 21 20 27 C16 27 15 24 17 22 Z"
-              fill="#ffffff"
+              d="M62 -5 C71 2 76 10 73 16 C67 12 63 5 62 -5 Z"
+              fill="#7a0d12"
+              fillOpacity="0.34"
             />
-            <circle cx="84" cy="8" r="6.8" fill="#ffffff" className="hat-pom" />
+            {/* Soft velvet top highlight */}
+            <path
+              d="M23 18 C29 1 44 -6 60 -5 C51 -1 38 5 23 18 Z"
+              fill="#ff9b94"
+              fillOpacity="0.42"
+            />
+            {/* Plush curved fluffy white fur brim hugging the dome from edge to edge */}
+            <path
+              d="M9 29 C11 22 22 17 36 16 C51 14 67 16 80 20 C88 22 92 27 89 32 C86 35 81 35 76 33 C68 30 62 32 55 29 C47 28 41 31 33 30 C25 30 19 34 13 34 C9 34 8 31 9 29 Z"
+              fill={`url(#fur-${uid})`}
+              stroke="#dbe4f2"
+              strokeWidth="0.9"
+            />
+            {/* Soft round bobbing pom-pom hanging naturally at the drooping tip */}
+            <g className="hat-pom">
+              <circle cx="95" cy="21" r="8.2" fill={`url(#fur-${uid})`} stroke="#dbe4f2" strokeWidth="0.8" />
+              <circle cx="92.5" cy="18.2" r="2.8" fill="#ffffff" fillOpacity="0.9" />
+            </g>
           </g>
         )}
 
         {/* NIGHT THEME: delicate floating zZz while relaxed */}
         {showSleepy && (
-          <g className="orb-zzz" fill="#5e87d6" fontWeight="700" fontFamily="Inter, sans-serif">
-            <text x="76" y="20" fontSize="12" className="z1">
+          <g className="orb-zzz" fill="#89b8ff" fontWeight="700" fontFamily="Inter, sans-serif">
+            <text x="77" y="19" fontSize="13" className="z1">
               z
             </text>
-            <text x="85" y="10" fontSize="9.5" className="z2">
+            <text x="87" y="8" fontSize="10" className="z2">
               z
             </text>
           </g>

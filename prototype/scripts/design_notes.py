@@ -707,12 +707,19 @@ def build(web_dir: Path | None = None):
         out_web = web_dir / 'proposal.html'
         out_web.write_text(html, encoding='utf-8')
         shutil.copy2(repo / 'Kimi-Work-Personal-Agent.html', web_dir / 'index.html')
+        showcase_src = root / 'offline' / 'showcase.html'
+        if showcase_src.exists():
+            shutil.copy2(showcase_src, web_dir / 'showcase.html')
+            qa_dest = web_dir / 'qa' / 'v2'
+            qa_dest.mkdir(parents=True, exist_ok=True)
+            for png in sorted((root / 'qa' / 'v2').glob('*.png')):
+                shutil.copy2(png, qa_dest / png.name)
         for fname in ['Kimi-Work-Personal-Agent.html', 'Kimi-Work-设计方案说明.html', 'Kimi-Work-Personal-Agent-交付包.zip']:
             src = repo / fname
             if src.exists():
                 shutil.copy2(src, web_dir / fname)
         (web_dir / '.nojekyll').write_text('', encoding='utf-8')
-        print(f'Prepared GitHub Pages site in {web_dir} (proposal.html: {out_web.stat().st_size} bytes)')
+        print(f'Prepared GitHub Pages site in {web_dir} (proposal.html: {out_web.stat().st_size} bytes, showcase: {showcase_src.exists()})')
         return
 
     html = render_html(make_embedder(None), proto_href='Kimi-Work-Personal-Agent.html')
@@ -725,7 +732,12 @@ def build(web_dir: Path | None = None):
 
     zip_path = repo / 'Kimi-Work-Personal-Agent-交付包.zip'
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as z:
-        for fname in ['Kimi-Work-Personal-Agent.html', 'Kimi-Work-设计方案说明.html', 'README.md']:
+        for fname in [
+            'Kimi-Work-Personal-Agent.html',
+            'Kimi-Work-设计方案说明.html',
+            'README.md',
+            '04-交互规范与最新迭代记录.md',
+        ]:
             fp = repo / fname
             if fp.exists():
                 z.write(fp, fname)
