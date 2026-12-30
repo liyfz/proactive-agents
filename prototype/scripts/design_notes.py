@@ -1,6 +1,10 @@
+from __future__ import annotations
+
 from base64 import b64encode
 from pathlib import Path
+import argparse
 import json
+import shutil
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
@@ -8,14 +12,21 @@ repo = root.parent
 v2 = root / 'qa' / 'v2'
 
 
-def embed(name: str) -> str:
-    p = v2 / f'{name}.png'
-    if not p.exists():
-        raise FileNotFoundError(f'Missing screenshot: {p}')
-    return 'data:image/png;base64,' + b64encode(p.read_bytes()).decode()
+def make_embedder(web_assets_dir: Path | None):
+    def embed(name: str) -> str:
+        p = v2 / f'{name}.png'
+        if not p.exists():
+            raise FileNotFoundError(f'Missing screenshot: {p}')
+        if web_assets_dir is not None:
+            web_assets_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, web_assets_dir / f'{name}.png')
+            return f'assets/{name}.png'
+        return 'data:image/png;base64,' + b64encode(p.read_bytes()).decode()
+
+    return embed
 
 
-def build():
+def render_html(embed, proto_href: str = 'Kimi-Work-Personal-Agent.html') -> str:
     # 6-frame animated sequence with precision designer callout pins
     frames = [
         {
@@ -686,6 +697,25 @@ def build():
 </html>
 '''
 
+    return html.replace('href="Kimi-Work-Personal-Agent.html', f'href="{proto_href}')
+
+
+def build(web_dir: Path | None = None):
+    if web_dir is not None:
+        web_dir.mkdir(parents=True, exist_ok=True)
+        html = render_html(make_embedder(web_dir / 'assets'), proto_href='./')
+        out_web = web_dir / 'proposal.html'
+        out_web.write_text(html, encoding='utf-8')
+        shutil.copy2(repo / 'Kimi-Work-Personal-Agent.html', web_dir / 'index.html')
+        for fname in ['Kimi-Work-Personal-Agent.html', 'Kimi-Work-设计方案说明.html', 'Kimi-Work-Personal-Agent-交付包.zip']:
+            src = repo / fname
+            if src.exists():
+                shutil.copy2(src, web_dir / fname)
+        (web_dir / '.nojekyll').write_text('', encoding='utf-8')
+        print(f'Prepared GitHub Pages site in {web_dir} (proposal.html: {out_web.stat().st_size} bytes)')
+        return
+
+    html = render_html(make_embedder(None), proto_href='Kimi-Work-Personal-Agent.html')
     out_html = repo / 'Kimi-Work-设计方案说明.html'
     out_html.write_text(html, encoding='utf-8')
     (root / 'offline' / 'proposal.html').write_text(
@@ -703,4 +733,7 @@ def build():
 
 
 if __name__ == '__main__':
-    build()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--web-dir', type=Path, default=None, help='Emit lightweight static site for GitHub Pages')
+    args = parser.parse_args()
+    build(args.web_dir)

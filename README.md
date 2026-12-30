@@ -1,6 +1,10 @@
 # Kimi Work · Personal Agent
 
-**长程连续工作场景下的主动协作与多源自动整理原型**　·　[产品设计说明](Kimi-Work-设计方案说明.html)　·　[离线交互原型](Kimi-Work-Personal-Agent.html)　·　[完整交付包](Kimi-Work-Personal-Agent-交付包.zip)
+**长程连续工作场景下的主动协作与多源自动整理原型**
+
+- **在线体验交互原型**：https://liyfz.github.io/proactive-agents/ （直接切换科研探索：https://liyfz.github.io/proactive-agents/#research ）
+- **在线阅读产品设计说明（含动图与注释）**：https://liyfz.github.io/proactive-agents/proposal.html
+- **离线本地文件**：[离线交互原型](Kimi-Work-Personal-Agent.html) · [产品设计说明](Kimi-Work-设计方案说明.html) · [完整交付包](Kimi-Work-Personal-Agent-交付包.zip)
 
 本原型围绕四个产品问题展开：**哪些外部资料由用户显式交给 Kimi、输入更多信息后哪些整理工作自动完成、同项目下的关联任务如何自动联动，以及 Kimi 在什么时机用什么视觉信号主动提醒用户。**
 
