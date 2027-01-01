@@ -1,90 +1,230 @@
-import React from 'react';
-import { Check, Radio, Sparkles, FileText, GitBranch } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Check,
+  Radio,
+  FileText,
+  GitBranch,
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  MessageSquarePlus,
+  X,
+  Crosshair,
+} from 'lucide-react';
+
+const NOTE_PRESETS = ['会前先标红提醒', '等正式确认后再改', '同步给团队复核'];
 
 /**
- * Interactive Local Glowing Impact Graph:
- * External Change Source (glowing) -> Triggered Rule -> Impacted Formal Docs & Sibling Task (toggleable)
+ * Unified Causal Decision Chain:
+ * Compact 1-row cause header -> vertically connected actionable impact cards
+ * showing immediate Before -> After delta, inline editable draft, and per-item annotation.
  */
-export function ImpactGraph({ evaluation, selectedIds, onToggleImpact }) {
-  if (!evaluation || !evaluation.impacts || evaluation.impacts.length === 0) return null;
-  const impacts = evaluation.impacts;
-  const targetsY = impacts.length === 3 ? [28, 86, 144] : impacts.length === 2 ? [44, 128] : [86];
+export function ImpactGraph({
+  evaluation,
+  selectedIds,
+  onToggleImpact,
+  draftEdits,
+  onEditDraft,
+  annotations = {},
+  onChangeAnnotation,
+  onSpotlightSource,
+  compact = false,
+}) {
+  const impacts = evaluation?.impacts || [];
+  const [expandedId, setExpandedId] = useState(() => (!compact && impacts[0] ? impacts[0].id : null));
+  const [annotatingId, setAnnotatingId] = useState(null);
+
+  if (!evaluation || impacts.length === 0) return null;
+
+  const selectedCount = impacts.filter((imp) => selectedIds[imp.id]).length;
 
   return (
-    <div className="impact-graph-card" data-impact-graph>
-      <div className="ig-header">
-        <span>受影响的内容一览</span>
-        <small>点选右侧卡片，决定这次更新哪几处</small>
+    <div className={`decision-chain ${compact ? 'is-compact' : ''}`} data-impact-graph>
+      {/* Slim 1-Row Causal Header */}
+      <div className="dc-cause-bar">
+        <span className="dc-cause-src">
+          <Radio size={11} />
+          <b>{evaluation.sourceNode.title}</b>
+          <em>{evaluation.sourceNode.detail}</em>
+        </span>
+        <ArrowRight size={11} className="dc-arrow" />
+        <span className="dc-cause-rule">{evaluation.triggeredRule.title}</span>
+        {onSpotlightSource && evaluation.impactTabIds?.[0] && (
+          <button
+            type="button"
+            className="dc-tool-btn"
+            data-spotlight-btn
+            title="在右侧外部窗口高亮定位对应原文"
+            onClick={() => onSpotlightSource(evaluation.impactTabIds[0])}
+          >
+            <Crosshair size={11} />
+            <span>溯源原文</span>
+          </button>
+        )}
+        <span className="dc-cause-count">
+          已选 {selectedCount}/{impacts.length}
+        </span>
       </div>
-      <div className={`ig-stage ${impacts.length === 3 ? 'three-targets' : ''}`}>
-        <svg className="ig-wires" viewBox="0 0 420 172" preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="igGlow" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.95" />
-              <stop offset="100%" stopColor="var(--bar)" stopOpacity="0.85" />
-            </linearGradient>
-          </defs>
-          {/* Left node (source) to Center node (rule) */}
-          <path d="M 118 86 C 140 86, 142 86, 162 86" className="ig-line active" stroke="url(#igGlow)" />
-          {/* Center node to each target node */}
-          {impacts.map((imp, idx) => {
-            const ty = targetsY[idx] ?? 86;
-            const on = Boolean(selectedIds[imp.id]);
-            const isSibling = imp.kind === 'sibling_task';
-            return (
-              <path
-                key={imp.id}
-                d={`M 262 86 C 282 86, 284 ${ty}, 304 ${ty}`}
-                className={`ig-line ${on ? (isSibling ? 'active sibling-wire' : 'active') : 'muted'}`}
-              />
-            );
-          })}
-        </svg>
 
-        <div className="ig-col ig-source">
-          <div className="ig-node glowing">
-            <span className="ig-tag">
-              <Radio size={11} /> 新发现来源
-            </span>
-            <b>{evaluation.sourceNode.title}</b>
-            <small>{evaluation.sourceNode.detail}</small>
-          </div>
-        </div>
+      {/* Vertically Connected Actionable Impact Cards */}
+      <div className="dc-rail">
+        {impacts.map((imp) => {
+          const on = Boolean(selectedIds[imp.id]);
+          const isSibling = imp.kind === 'sibling_task';
+          const isExpanded = !compact && expandedId === imp.id;
+          const isAnnotating = annotatingId === imp.id;
+          const noteVal = annotations[imp.id] || '';
+          const canEdit = Boolean(draftEdits && onEditDraft);
+          const canAnnotate = Boolean(onChangeAnnotation);
 
-        <div className="ig-col ig-rule">
-          <div className="ig-node rule">
-            <span className="ig-tag">
-              <Sparkles size={11} /> 触发条件
-            </span>
-            <b>{evaluation.triggeredRule.title}</b>
-            <small>{evaluation.triggeredRule.quote}</small>
-          </div>
-        </div>
+          return (
+            <div
+              key={imp.id}
+              className={`dc-item ${on ? 'selected' : 'excluded'} ${isSibling ? 'is-sibling' : ''}`}
+            >
+              <span className={`dc-spine-dot ${on ? 'on' : ''}`} aria-hidden="true" />
 
-        <div className="ig-col ig-targets">
-          {impacts.map((imp) => {
-            const on = Boolean(selectedIds[imp.id]);
-            const isSibling = imp.kind === 'sibling_task';
-            return (
-              <button
-                key={imp.id}
-                type="button"
-                aria-pressed={on}
-                data-graph-node={imp.id}
-                className={`ig-node target ${isSibling ? 'sibling' : ''} ${on ? 'selected' : 'excluded'}`}
-                onClick={() => onToggleImpact(imp.id)}
-              >
-                <span className="ig-target-top">
-                  {isSibling ? <GitBranch size={11} /> : <FileText size={11} />}
-                  <span>{isSibling ? (on ? '联动任务' : '暂不同步') : on ? '正式文档' : '暂不改动'}</span>
-                  <span className={`ig-check ${on ? 'on' : ''}`}>{on ? <Check size={10} /> : null}</span>
-                </span>
-                <b>{imp.docTitle}</b>
-                <small>{imp.section}</small>
-              </button>
-            );
-          })}
-        </div>
+              <div className="dc-card">
+                <div className="dc-card-top">
+                  <button
+                    type="button"
+                    aria-pressed={on}
+                    data-graph-node={imp.id}
+                    className="dc-check-btn"
+                    onClick={() => onToggleImpact(imp.id)}
+                  >
+                    <span className={`dc-box ${on ? 'on' : ''}`}>{on ? <Check size={10} /> : null}</span>
+                    <span className="dc-title-wrap">
+                      {isSibling ? <GitBranch size={13} /> : <FileText size={13} />}
+                      <b>{imp.docTitle}</b>
+                      {isSibling ? (
+                        <em className="dc-badge linked">关联任务</em>
+                      ) : (
+                        <em className="dc-badge">{imp.section}</em>
+                      )}
+                    </span>
+                  </button>
+
+                  <div className="dc-card-tools">
+                    {onSpotlightSource && imp.sourceTabId && (
+                      <button
+                        type="button"
+                        className="dc-tool-btn"
+                        title="定位右侧对应外部原文"
+                        onClick={() => onSpotlightSource(imp.sourceTabId)}
+                      >
+                        <Crosshair size={11} />
+                        <span>溯源</span>
+                      </button>
+                    )}
+                    {canAnnotate && (
+                      <button
+                        type="button"
+                        className={`dc-tool-btn ${noteVal || isAnnotating ? 'active' : ''}`}
+                        data-annotate-btn={imp.id}
+                        onClick={() => setAnnotatingId(isAnnotating ? null : imp.id)}
+                      >
+                        <MessageSquarePlus size={12} />
+                        <span>{noteVal ? '已批注' : '批注'}</span>
+                      </button>
+                    )}
+                    {canEdit && on && (
+                      <button
+                        type="button"
+                        className={`dc-tool-btn ${isExpanded ? 'active' : ''}`}
+                        onClick={() => setExpandedId(isExpanded ? null : imp.id)}
+                      >
+                        <span>{isExpanded ? '收起' : '改稿'}</span>
+                        {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Immediate 1-Line Delta Preview: decide in 3 seconds without scrolling! */}
+                {imp.deltaBefore && imp.deltaAfter && (
+                  <div className="dc-delta-line">
+                    <s>{imp.deltaBefore}</s>
+                    <ArrowRight size={11} className="dc-delta-arrow" />
+                    <strong>{imp.deltaAfter}</strong>
+                  </div>
+                )}
+
+                {/* Sibling Context Handoff Preview: makes cross-session context routing explicit */}
+                {isSibling && imp.contextHandoff && (
+                  <div className="dc-handoff-line">
+                    <GitBranch size={11} />
+                    <span>{imp.contextHandoff}</span>
+                  </div>
+                )}
+
+                {/* Saved Annotation Chip */}
+                {noteVal && !isAnnotating && (
+                  <div className="dc-note-chip">
+                    <span>批注：{noteVal}</span>
+                    {canAnnotate && (
+                      <button
+                        type="button"
+                        aria-label="清除批注"
+                        onClick={() => onChangeAnnotation(imp.id, '')}
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Inline Annotation Editor */}
+                {isAnnotating && canAnnotate && (
+                  <div className="dc-note-editor">
+                    <div className="dc-note-presets">
+                      {NOTE_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => onChangeAnnotation(imp.id, preset)}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="dc-note-input-row">
+                      <input
+                        type="text"
+                        data-annotate-input={imp.id}
+                        value={noteVal}
+                        placeholder="写一条批注，比如“先标红提醒，会前再定”…"
+                        onChange={(e) => onChangeAnnotation(imp.id, e.target.value)}
+                      />
+                      <button type="button" className="btn-soft-sm" onClick={() => setAnnotatingId(null)}>
+                        完成
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline Editable Full Diff (Expanded in-place, zero duplication) */}
+                {isExpanded && canEdit && on && (
+                  <div className="dc-inline-diff">
+                    <div className="diff-old">
+                      <span>{isSibling ? '关联任务当前内容' : '正式原稿'}</span>
+                      <s>{imp.oldText}</s>
+                    </div>
+                    <div className="diff-new">
+                      <span>{isSibling ? '建议同步更新（可直接编辑）' : '建议修改（可直接编辑）'}</span>
+                      <textarea
+                        rows={3}
+                        aria-label={`编辑${imp.docTitle}`}
+                        value={draftEdits[imp.id] ?? imp.proposedText}
+                        onChange={(e) => onEditDraft(imp.id, e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

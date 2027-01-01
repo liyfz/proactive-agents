@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Monitor,
@@ -153,12 +153,11 @@ function DraggableOrb({
   theme = 'winter',
   dragging,
   onDragState,
-  onHot,
+  onHotTab,
   onLand,
-  onHoverTab,
   onClickAction,
   ariaLabel = '拖动蓝色小球到右侧窗口',
-  title = '拖到右侧外部应用即可让 Kimi 帮看那一页，或点击直接连接',
+  title = '拖到右侧任意外部窗口即可让 Kimi 关注那一处，或点击直接连接',
   className = '',
   dataAttr = 'agent-ball',
 }) {
@@ -170,11 +169,11 @@ function DraggableOrb({
     setGhost(null);
     touchRef.current = null;
     onDragState(false);
-    onHot(false);
+    onHotTab(null);
   }
 
-  function findTarget(e) {
-    return document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-work-window]');
+  function findTargetTab(e) {
+    return document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-app-window]')?.dataset.appWindow || null;
   }
 
   function onPointerMove(e) {
@@ -184,8 +183,7 @@ function DraggableOrb({
     start.moved = true;
     onDragState(true);
     setGhost({ left: e.clientX, top: e.clientY });
-    onHot(Boolean(findTarget(e)));
-    onHoverTab(e);
+    onHotTab(findTargetTab(e));
   }
 
   function onPointerUp(e) {
@@ -193,7 +191,8 @@ function DraggableOrb({
     if (!start) return;
     if (start.moved) {
       lastDragRef.current = Date.now();
-      if (findTarget(e)) onLand(e);
+      const targetTab = findTargetTab(e);
+      if (targetTab) onLand(e, targetTab);
     }
     clear();
   }
@@ -264,9 +263,10 @@ export function App() {
   const [palette, setPalette] = useState([0, 1, 2, 3]);
   const [orbTheme, setOrbTheme] = useState('winter'); // Default: 冬日微雪 (occasional shiver)
   const [drawer, setDrawer] = useState('');
+  const [activeDocId, setActiveDocId] = useState(null);
   const [railOpen, setRailOpen] = useState(() => window.innerWidth >= 1100);
   const [dragging, setDragging] = useState(false);
-  const [hot, setHot] = useState(false);
+  const [hotTab, setHotTab] = useState(null);
   const [workingTab, setWorkingTab] = useState(null);
   const [popup, setPopup] = useState(null);
   const [toast, setToast] = useState('');
@@ -276,9 +276,15 @@ export function App() {
   const [composerText, setComposerText] = useState('');
   const [chatExtras, setChatExtras] = useState({ investing: [], research: [] });
   const [memoFlash, setMemoFlash] = useState(false);
+  const [memoPulse, setMemoPulse] = useState(false);
+  const [syncPulse, setSyncPulse] = useState(false);
+  const [selfChecking, setSelfChecking] = useState(false);
+  const [spotlightTab, setSpotlightTab] = useState(null);
+  const [seamPos, setSeamPos] = useState({ x: 0, y: 300, visible: false });
+  const [railGeom, setRailGeom] = useState({ top: 0, height: 48, orbTop: 15, bridgeTop: 0, bridgeHeight: 0 });
 
   const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
-  const showShowcaseLink = !isEmbedded && typeof window !== 'undefined' && window.location.protocol !== 'file:';
+  const showDesignNotesLink = !isEmbedded && typeof window !== 'undefined' && window.location.protocol !== 'file:';
 
   const swipeStartRef = useRef(null);
   const landingRef = useRef(null);
@@ -287,7 +293,15 @@ export function App() {
   const whisperTimer = useRef(0);
   const demoTimer = useRef(0);
   const memoFlashTimer = useRef(0);
+  const memoPulseTimer = useRef(0);
+  const syncPulseTimer = useRef(0);
+  const selfCheckTimer = useRef(0);
+  const spotlightTimer = useRef(0);
+  const deskStageRef = useRef(null);
+  const kimiWinRef = useRef(null);
   const prevMemoCountRef = useRef(1);
+  const railTrackRef = useRef(null);
+  const railItemRefs = useRef({ brief: null, memo: null, task0: null, task1: null });
   const readTimers = useRef({});
   const worldsRef = useRef(worlds);
   worldsRef.current = worlds;
@@ -300,16 +314,32 @@ export function App() {
   const currentColorObj = COLORS[palette[st.activeTask]];
   const siblingDocId = scenario.tasks[1]?.siblingDocId;
 
-  // Trigger a gentle emerald shimmer on the sidebar Live Memo row whenever a new auto-note lands
+  // Trigger emerald shimmer + glide the roaming sidebar orb up to 「实时资料备忘」 when a quiet note lands
   useEffect(() => {
     const len = st.autoNotes.length;
+    if (st.pendingCue) {
+      setMemoPulse(false);
+      clearTimeout(memoPulseTimer.current);
+    }
     if (len > prevMemoCountRef.current) {
       setMemoFlash(true);
       clearTimeout(memoFlashTimer.current);
       memoFlashTimer.current = setTimeout(() => setMemoFlash(false), 950);
+
+      if (!st.pendingCue) {
+        setMemoPulse(true);
+        clearTimeout(memoPulseTimer.current);
+        memoPulseTimer.current = setTimeout(() => setMemoPulse(false), 2600);
+      }
     }
     prevMemoCountRef.current = len;
-  }, [st.autoNotes.length, scenarioId]);
+  }, [st.autoNotes.length, st.pendingCue, scenarioId]);
+
+  useEffect(() => {
+    prevMemoCountRef.current = worldsRef.current[scenarioId].autoNotes.length;
+    setMemoPulse(false);
+    setSelfChecking(false);
+  }, [scenarioId]);
 
   function handleComposerSend(customPrompt) {
     const q = (customPrompt ?? composerText).trim();
@@ -325,7 +355,7 @@ export function App() {
     } else if (connList.length > 0) {
       reply = `${st.evaluation?.crossSourceSummary || `已接入 ${connList.join('、')}，共自动整理 ${st.autoNotes.length} 条进「实时资料备忘」。`} 目前核心假设仍稳固，有关键变化时会立刻提醒你。`;
     } else {
-      reply = `目前我已记住底稿里的核心假设，尚未连接右侧外部资料。你可以直接把卡片旁的冬雪小球拖到右侧 ${scenario.tabs.map((t) => t.appName).join(' / ')}，我就会自动帮你盯着新动态。`;
+      reply = `目前我已记住底稿里的核心假设，尚未连接右侧外部资料。你可以直接把右侧缝隙的悬浮小球拖进 ${scenario.tabs.map((t) => t.appName).join(' / ')}，我就会自动帮你盯着新动态。`;
     }
     setChatExtras((prev) => ({
       ...prev,
@@ -366,7 +396,7 @@ export function App() {
       if (e.key === 'Escape') {
         if (drawer) setDrawer('');
         setDragging(false);
-        setHot(false);
+        setHotTab(null);
       }
     };
     const onUnload = () => popRef.current?.close();
@@ -532,7 +562,7 @@ export function App() {
 
   function readTab(tabId = st.activeTab, customSnapshot, auto = false, targetId = scenarioId, forceLive = false) {
     setDragging(false);
-    setHot(false);
+    setHotTab(null);
     const sc = SCENARIOS[targetId];
     const tabMeta = sc.tabs.find((t) => t.id === tabId);
     const tabLabel = tabMeta?.fullLabel || tabMeta?.label || tabId;
@@ -809,7 +839,7 @@ export function App() {
     }
   }
 
-  function applyRevisions(updates) {
+  function applyRevisions(updates, annotations = null) {
     const ids = Object.keys(updates);
     if (ids.length === 0) return;
     const syncedSiblingNow = Boolean(siblingDocId && ids.includes(siblingDocId));
@@ -819,12 +849,13 @@ export function App() {
       for (const id of ids) {
         if (nextDocs[id]) nextDocs[id] = { ...nextDocs[id], text: updates[id] };
       }
+      const nextNotes = annotations ? { ...(cur.docAnnotations || {}), ...annotations } : cur.docAnnotations || {};
       const logEntry = {
         id: `apply-${Date.now()}`,
         time: nowLabel(),
         source: '确认更新',
         interrupted: false,
-        tag: '已更新',
+        tag: '已对齐',
         outcome: `已按你的确认更新 ${ids.length} 处内容${syncedSiblingNow ? `（含同项目关联任务「${scenario.tasks[1].name}」）` : ''}。`,
       };
       const autoNoteObj = {
@@ -832,14 +863,15 @@ export function App() {
         time: nowLabel(),
         source: '正式文档与关联任务',
         appName: '已确认同步',
-        title: `已更新 ${ids.length} 处内容${syncedSiblingNow ? `，同项目「${scenario.tasks[1].name}」已自动联动` : ''}`,
-        action: '已确认更新',
+        title: `已更新 ${ids.length} 处内容${syncedSiblingNow ? `，同项目「${scenario.tasks[1].name}」已对齐` : ''}`,
+        action: '已对齐',
         kind: 'quiet',
       };
       return {
         ...cur,
         agentPhase: 'working',
         docs: nextDocs,
+        docAnnotations: nextNotes,
         siblingSynced: cur.siblingSynced || syncedSiblingNow,
         appliedHistory: [{ prevDocs, prevSiblingSynced: cur.siblingSynced, ids }, ...cur.appliedHistory],
         pendingCue: false,
@@ -849,12 +881,58 @@ export function App() {
         logs: [logEntry, ...cur.logs].slice(0, 20),
       };
     });
+    if (syncedSiblingNow) {
+      setSyncPulse(true);
+      clearTimeout(syncPulseTimer.current);
+      syncPulseTimer.current = setTimeout(() => setSyncPulse(false), 2200);
+    }
     setDrawer('');
     showToast(
       syncedSiblingNow
-        ? `已更新 ${ids.length} 处内容，同项目「${scenario.tasks[1].name}」也已同步`
+        ? `已更新 ${ids.length} 处内容，同项目「${scenario.tasks[1].name}」已对齐`
         : `已更新 ${ids.length} 处正式文档，随时可撤销`,
     );
+  }
+
+  function saveDocText(docId, nextText) {
+    if (!nextText || !st.docs[docId]) return;
+    patchWorld(scenarioId, (cur) => ({
+      ...cur,
+      docs: {
+        ...cur.docs,
+        [docId]: { ...cur.docs[docId], text: nextText },
+      },
+    }));
+    showToast(`已保存对「${st.docs[docId].docTitle.split('·')[0].trim()}」的修改`);
+  }
+
+  function openDocDetail(docId) {
+    setActiveDocId(docId);
+    setDrawer('doc-detail');
+  }
+
+  function triggerSpotlight(tabId) {
+    if (!tabId) return;
+    if (st.activeTab !== tabId) {
+      patchWorld(scenarioId, { activeTab: tabId });
+    }
+    setSpotlightTab(tabId);
+    clearTimeout(spotlightTimer.current);
+    spotlightTimer.current = setTimeout(() => setSpotlightTab(null), 2800);
+    setTimeout(() => {
+      document.querySelector('[data-spotlighted="true"]')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 80);
+  }
+
+  function toggleFocusShield() {
+    patchWorld(scenarioId, (cur) => {
+      const next = !cur.focusShield;
+      showToast(next ? '专注护盾已开启：深专注期间一切变化暂存至「今日留意」' : '专注护盾已关闭：恢复实时流光轻提醒');
+      return { ...cur, focusShield: next };
+    });
   }
 
   function syncSiblingDirectly() {
@@ -862,6 +940,63 @@ export function App() {
     const siblingImpact = st.evaluation.impacts.find((x) => x.id === siblingDocId);
     if (!siblingImpact) return;
     applyRevisions({ [siblingDocId]: siblingImpact.proposedText });
+  }
+
+  function runSelfCheck() {
+    if (selfChecking) return;
+    setSelfChecking(true);
+    clearTimeout(selfCheckTimer.current);
+    const targetId = scenarioId;
+    selfCheckTimer.current = setTimeout(() => {
+      setSelfChecking(false);
+      const sc = SCENARIOS[targetId];
+      patchWorld(targetId, (cur) => {
+        const sDocId = sc.tasks[1]?.siblingDocId;
+        const hasDrift = Boolean(
+          cur.evaluation?.status === 'impact' &&
+            !cur.siblingSynced &&
+            cur.appliedHistory.length > 0 &&
+            cur.evaluation.impacts.some((i) => i.id === sDocId),
+        );
+        const urgentNow = Boolean(cur.pendingCue && cur.evaluation?.status === 'impact');
+        const kind = hasDrift ? 'drift' : urgentNow ? 'urgent' : 'ok';
+        const title = hasDrift
+          ? '检测到跨任务口径不一致'
+          : urgentNow
+            ? '有 1 处影响结论的变化待拍板'
+            : '口径一致 · 无需分心';
+        const detail = hasDrift
+          ? sc.selfCheckDrift
+          : urgentNow
+            ? cur.evaluation.decisionPrompt || cur.evaluation.cueHeadline
+            : sc.selfCheckQuiet;
+        const t = nowLabel();
+        const logEntry = {
+          id: `selfcheck-${Date.now()}`,
+          time: t,
+          source: '主动口径自检',
+          interrupted: hasDrift || urgentNow,
+          tag: hasDrift ? '待对齐' : urgentNow ? '待拍板' : '口径一致',
+          outcome: detail,
+        };
+        const autoNoteObj = {
+          id: `auto-sc-${Date.now()}`,
+          time: t,
+          source: sc.deadline,
+          appName: '主动自检',
+          title: `${title}：${detail}`,
+          action: hasDrift ? '建议对齐' : '已自动复核',
+          kind: hasDrift || urgentNow ? 'urgent' : 'quiet',
+        };
+        return {
+          ...cur,
+          hasQuietUpdate: kind === 'ok' ? true : cur.hasQuietUpdate,
+          selfCheckResult: { kind, title, detail, time: t },
+          autoNotes: [autoNoteObj, ...cur.autoNotes].slice(0, 12),
+          logs: [logEntry, ...cur.logs].slice(0, 20),
+        };
+      });
+    }, 420);
   }
 
   function undoLastRevision() {
@@ -893,6 +1028,14 @@ export function App() {
     setWhisper('');
     setSwipeOffset(0);
     setComposerText('');
+    setMemoPulse(false);
+    setSyncPulse(false);
+    setSelfChecking(false);
+    setSpotlightTab(null);
+    clearTimeout(memoPulseTimer.current);
+    clearTimeout(syncPulseTimer.current);
+    clearTimeout(selfCheckTimer.current);
+    clearTimeout(spotlightTimer.current);
     setChatExtras((prev) => ({ ...prev, [scenarioId]: [] }));
     patchWorld(scenarioId, createScenarioState(scenarioId));
     showToast('已重置到初始状态');
@@ -903,42 +1046,42 @@ export function App() {
     {
       step: 0,
       phase: '01 日常工作',
-      note: '平时保持清爽对话流，小球随天气/季节待机陪伴。接下来左滑结论卡片让 Kimi 开始帮你盯着。',
+      note: '小球自由悬浮在左右窗口缝隙，随时可直接拖往右侧三扇独立窗口，也可点左侧卡片调整习惯。',
       focus: 'conclusion',
       duration: 4200,
     },
     {
       step: 1,
-      phase: '02 设置跟进',
-      note: '消息亮起蓝光、实体小球浮现，用直白选项定好“能看哪些资料、什么算重要、什么时候提醒我”。',
+      phase: '02 沿用个人习惯',
+      note: 'Kimi 沿用你的个人判断习惯预填好关注边界，无需手写复杂规则。',
       focus: 'config',
       duration: 5000,
     },
     {
       step: 2,
-      phase: '02 → 03 连接外部资料',
-      note: '把小球拖到右侧外部应用，只授权那一页或文件夹；左侧「实时资料备忘」随之自动同步。',
+      phase: '02 → 03 拖球单窗授权',
+      note: '把中间悬浮球拖进右侧 Chrome，仅授权那一扇窗进入柔和青绿「关注中」，下方两窗保持完全隔离。',
       focus: 'external',
       duration: 4600,
     },
     {
       step: 3,
-      phase: '03 后台自动整理',
-      note: '切去紫色关联任务后，外部新增常规内容——画布轻闪绿光、自动记进备忘，完全不打扰你。',
+      phase: '03 绿光关注 · 静默消化',
+      note: '切去关联任务后收到常规公告：侧栏小球携绿光滑上「实时资料备忘」静默归档，绝不打扰。',
       focus: 'sidebar',
       duration: 5200,
     },
     {
       step: 4,
-      phase: '04 发现关键变化',
-      note: '出现动摇结论的新证据——外部画布与侧栏同步变红，小球切星星眼提醒，并顺带标出受影响的紫色关联任务。',
+      phase: '04 流光玻璃轻提醒',
+      note: '动摇核心结论时，外窗与悬浮球呈现柔和暖琥珀流光玻璃，侧栏拉起跨任务连线，零报错焦虑。',
       focus: 'urgent',
       duration: 5200,
     },
     {
       step: 5,
-      phase: '05 窗内对照与联动更新',
-      note: '核对抽屉在 Kimi 窗内展开、右窗全程可见；可勾选正式文档与同项目关联任务一并更新（演示完成）。',
+      phase: '05 窗内 10 秒溯源拍板',
+      note: '核对抽屉留在 Kimi 窗内，每张卡片直给前后改动，支持行内批注、点击「溯源」高亮右侧原文并一键齐步。',
       focus: 'drawer',
       duration: 4500,
     },
@@ -1046,60 +1189,57 @@ export function App() {
         popRef.current = null;
         setPopup(null);
         setDragging(false);
-        setHot(false);
+        setHotTab(null);
       }
     });
     setPopup(child);
   }
 
-  function hoverTabFromEvent(e) {
-    const hit = e.currentTarget.ownerDocument.elementFromPoint(e.clientX, e.clientY);
-    const tab = hit?.closest('[data-source]')?.dataset.source;
-    if (tab && tab !== st.activeTab) patchWorld(scenarioId, { activeTab: tab });
-    return tab || st.activeTab;
-  }
-
-  function handleDropLand(e) {
-    const which = hoverTabFromEvent(e);
+  function handleDropLand(e, targetTabId) {
+    const which = targetTabId || st.activeTab;
     landingRef.current = { x: e.clientX, y: e.clientY };
-    readTab(which);
+    readTab(which, undefined, false, scenarioId, true);
   }
 
-  const dropProps = {
-    onDragEnter: (e) => {
-      if (!dragging && !Array.from(e.dataTransfer.types).includes(DRAG_MIME)) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
-      setHot(true);
-      hoverTabFromEvent(e);
-    },
-    onDragOver: (e) => {
-      if (!dragging && !Array.from(e.dataTransfer.types).includes(DRAG_MIME)) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
-      setHot(true);
-      hoverTabFromEvent(e);
-    },
-    onDragLeave: (e) => {
-      if (!e.currentTarget.contains(e.relatedTarget)) setHot(false);
-    },
-    onDrop: (e) => {
-      e.preventDefault();
-      if (
-        e.dataTransfer.getData(DRAG_MIME) === 'kimi-task' ||
-        (dragging && e.dataTransfer.getData('text/plain') === 'Kimi Work Task Orb')
-      ) {
-        handleDropLand(e);
-      } else {
-        setHot(false);
-        setDragging(false);
-      }
-    },
-  };
+  function makeDropProps(tabId) {
+    return {
+      onDragEnter: (e) => {
+        if (!dragging && !Array.from(e.dataTransfer.types).includes(DRAG_MIME)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        setHotTab(tabId);
+      },
+      onDragOver: (e) => {
+        if (!dragging && !Array.from(e.dataTransfer.types).includes(DRAG_MIME)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        setHotTab(tabId);
+      },
+      onDragLeave: (e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          setHotTab((prev) => (prev === tabId ? null : prev));
+        }
+      },
+      onDrop: (e) => {
+        e.preventDefault();
+        if (
+          e.dataTransfer.getData(DRAG_MIME) === 'kimi-task' ||
+          (dragging && e.dataTransfer.getData('text/plain') === 'Kimi Work Task Orb')
+        ) {
+          handleDropLand(e, tabId);
+        } else {
+          setHotTab(null);
+          setDragging(false);
+        }
+      },
+    };
+  }
 
   const connectedKeys = Object.keys(st.connected);
   const anyLive = connectedKeys.some((k) => st.connected[k]?.live);
   const isUrgent = Boolean(st.pendingCue && st.evaluation?.status === 'impact');
+  const isBuffered = Boolean(isUrgent && st.focusShield);
+  const showActiveDecision = Boolean(isUrgent && !st.focusShield);
   const isAgentWorking = Boolean(
     workingTab || anyLive || st.agentPhase === 'working' || st.agentPhase === 'intervening',
   );
@@ -1107,48 +1247,141 @@ export function App() {
   const primaryTheme = themeStyle(primaryColorObj);
   const currentTheme = themeStyle(currentColorObj);
   const currentTaskObj = scenario.tasks[st.activeTask];
-  const connectedTab = st.connected[st.activeTab];
-  const isStale = Boolean(
-    connectedTab && JSON.stringify(connectedTab.snapshot) !== JSON.stringify(st.external[st.activeTab]),
-  );
   const metrics = st.evaluation?.metrics || scenario.metricsBaseline;
   const quietLogCount = st.logs.filter((l) => l.tag.includes('归档') || l.tag.includes('记下')).length;
 
-  const primaryTextStatus = isUrgent ? 'urgent' : st.hasQuietUpdate ? 'updated' : 'normal';
-  const siblingTextStatus = st.siblingSynced ? 'updated' : isUrgent ? 'ripple' : 'normal';
+  // Clean 2-Color Status Grammar: watching (serene green) | urgent (restraint red) | normal (calm neutral)
+  const primaryTextStatus = isUrgent ? 'urgent' : anyLive ? 'watching' : 'normal';
+  const siblingTextStatus = isUrgent ? 'linked-urgent' : st.siblingSynced && hasApplied ? 'synced' : 'normal';
 
-  // Everyday product-facing status label in Kimi header (not designer stage IDs)
   const phaseBadge =
     drawer === 'review'
-      ? '核对与更新'
-      : isUrgent
-        ? '发现关键变化'
-        : st.agentPhase === 'working' || anyLive
-          ? '后台帮看中'
-          : st.agentPhase === 'configuring'
-            ? '设置跟进'
-            : '日常讨论';
+      ? '核对与拍板'
+      : showActiveDecision
+        ? '待你拍板'
+        : isBuffered
+          ? '专注暂存 1'
+          : anyLive
+            ? `关注 ${connectedKeys.length} 处`
+            : st.agentPhase === 'configuring'
+              ? '确认关注方式'
+              : '日常讨论';
 
-  const isCardHighlighted = st.agentPhase === 'configuring' || isUrgent;
+  const isCardHighlighted = st.agentPhase === 'configuring' || showActiveDecision;
   const demoFocus = autoDemo ? DEMO_SCRIPT[autoDemo.step]?.focus : '';
 
-  const extEdgeState = !connectedTab
-    ? 'none'
-    : isUrgent
-      ? 'urgent'
-      : workingTab === st.activeTab
-        ? 'working'
-        : st.hasQuietUpdate
-          ? 'updated'
-          : connectedTab.live
-            ? 'working'
-            : 'linked';
+  function getTabEdgeState(tabId) {
+    const conn = st.connected[tabId];
+    if (!conn) return 'none';
+    if (workingTab === tabId) return 'scanning';
+    if (
+      isUrgent &&
+      (!st.evaluation?.impactTabIds?.length || st.evaluation.impactTabIds.includes(tabId))
+    ) {
+      return 'urgent';
+    }
+    return conn.live ? 'watching' : 'paused';
+  }
+
+  function isTabStale(tabId) {
+    const conn = st.connected[tabId];
+    return Boolean(conn && JSON.stringify(conn.snapshot) !== JSON.stringify(st.external[tabId]));
+  }
 
   const formalDocs = Object.values(st.docs).filter((d) => d.kind !== 'sibling_task');
   const siblingDoc = siblingDocId ? st.docs[siblingDocId] : null;
   const siblingHasRipple = Boolean(
     st.evaluation?.status === 'impact' && !st.siblingSynced && st.evaluation.impacts.some((i) => i.id === siblingDocId),
   );
+
+  // Roaming Personal Agent spotlight & mini Orb state inside the clean left sidebar
+  const quietSavedCount = st.autoNotes.filter((n) => n.kind === 'quiet').length;
+  const showContextBridge = Boolean(isUrgent || siblingHasRipple || syncPulse);
+  const railFocusTarget =
+    drawer === 'brief'
+      ? 'brief'
+      : drawer === 'memo'
+        ? 'memo'
+        : isUrgent
+          ? 'task0'
+          : memoPulse
+            ? 'memo'
+            : syncPulse || siblingHasRipple
+              ? 'task1'
+              : anyLive || st.agentPhase === 'configuring'
+                ? 'task0'
+                : 'brief';
+
+  // Only 3 serene tones: calm (neutral) | watching (serene green) | urgent (restraint red)
+  const railSpotlightTone =
+    isUrgent && (railFocusTarget === 'task0' || railFocusTarget === 'brief')
+      ? 'urgent'
+      : siblingHasRipple && railFocusTarget === 'task1'
+        ? 'urgent'
+        : railFocusTarget === 'memo' || anyLive
+          ? 'watching'
+          : 'calm';
+
+  const railOrbState =
+    isUrgent && (railFocusTarget === 'task0' || railFocusTarget === 'brief')
+      ? 'urgent'
+      : railFocusTarget === 'memo' || syncPulse
+        ? 'updated'
+        : workingTab || anyLive
+          ? 'working'
+          : 'idle';
+
+  const railBriefPill = showActiveDecision
+    ? '1 项待拍板'
+    : isBuffered
+      ? '专注暂存 1'
+      : st.siblingSynced && hasApplied
+        ? '已对齐'
+        : anyLive
+          ? `关注 ${connectedKeys.length} 处`
+          : '无需分心';
+
+  const railBriefSub = showActiveDecision
+    ? '约 10 秒核对 · 含跨任务连线'
+    : isBuffered
+      ? '深专注免打扰中 · 点此随时收口'
+      : st.siblingSynced && hasApplied
+        ? '文档与关联任务口径已统一'
+        : anyLive
+          ? quietSavedCount > 0
+            ? `稳妥运行 · 已消化 ${quietSavedCount} 条`
+            : '后台监测中 · 稳妥无打扰'
+          : '已记住 2 个任务上下文';
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const targetEl = railItemRefs.current[railFocusTarget];
+      const t0 = railItemRefs.current.task0;
+      const t1 = railItemRefs.current.task1;
+      if (!targetEl) return;
+      const top = targetEl.offsetTop;
+      const height = targetEl.offsetHeight;
+      const orbTop = Math.round(top + (height - 18) / 2);
+      let bridgeTop = 0;
+      let bridgeHeight = 0;
+      if (t0 && t1) {
+        bridgeTop = Math.round(t0.offsetTop + t0.offsetHeight / 2);
+        bridgeHeight = Math.max(0, Math.round(t1.offsetTop + t1.offsetHeight / 2 - bridgeTop));
+      }
+      setRailGeom((prev) =>
+        prev.top === top &&
+        prev.height === height &&
+        prev.orbTop === orbTop &&
+        prev.bridgeTop === bridgeTop &&
+        prev.bridgeHeight === bridgeHeight
+          ? prev
+          : { top, height, orbTop, bridgeTop, bridgeHeight },
+      );
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [railFocusTarget, railOpen, scenarioId, st.autoNotes.length, isUrgent, st.siblingSynced, hasApplied, st.activeTask]);
 
   // Two-way bridge with Showcase Hero interactive 1-2-3-4 stepper
   const heroJumpRef = useRef(null);
@@ -1267,6 +1500,40 @@ export function App() {
     );
   }, [isEmbedded, st.agentPhase, connectedKeys.length, st.hasQuietUpdate, st.evaluation?.status, isUrgent, drawer, hasApplied]);
 
+  // Measure exact desktop seam X & dynamic Y for the free-floating Spatial Seam Orb
+  const impactFirstTab = st.evaluation?.impactTabIds?.[0] || null;
+  const seamTargetRatio =
+    showActiveDecision && impactFirstTab
+      ? impactFirstTab === st.activeTab
+        ? 0.28
+        : 0.74
+      : 0.46;
+
+  useLayoutEffect(() => {
+    const measureSeam = () => {
+      const stage = deskStageRef.current;
+      const kimiEl = kimiWinRef.current;
+      const extEl = stage?.querySelector('[data-ext-desktop]');
+      if (!stage || !kimiEl || !extEl || window.innerWidth <= 840 || popup) {
+        setSeamPos((p) => (p.visible ? { ...p, visible: false } : p));
+        return;
+      }
+      const sr = stage.getBoundingClientRect();
+      const kr = kimiEl.getBoundingClientRect();
+      const er = extEl.getBoundingClientRect();
+      const x = Math.round((kr.right + er.left) / 2 - sr.left);
+      const y = Math.round(sr.height * seamTargetRatio);
+      setSeamPos((prev) =>
+        prev.x === x && prev.y === y && prev.visible
+          ? prev
+          : { x, y, visible: true },
+      );
+    };
+    measureSeam();
+    window.addEventListener('resize', measureSeam);
+    return () => window.removeEventListener('resize', measureSeam);
+  }, [seamTargetRatio, popup, railOpen, scenarioId]);
+
   const externalView = (
     <ExternalWindow
       style={primaryTheme}
@@ -1279,15 +1546,16 @@ export function App() {
       onUpdateExternal={(tabId, nextData) => updateExternal(tabId, nextData)}
       onSimNoise={(tabId) => simulateNoise(tabId)}
       onSimImpact={(tabId) => simulateImpact(tabId)}
-      connectedTab={connectedTab}
-      edgeState={extEdgeState}
+      connected={st.connected}
+      getTabEdgeState={getTabEdgeState}
       evaluationHeadline={st.evaluation?.headline || ''}
-      stale={isStale}
-      working={workingTab === st.activeTab}
+      isTabStale={isTabStale}
+      workingTab={workingTab}
       dragging={dragging}
-      hot={hot}
-      dropProps={dropProps}
-      onReadOnce={(tabId) => readTab(tabId)}
+      hotTab={hotTab}
+      spotlightTab={spotlightTab}
+      makeDropProps={makeDropProps}
+      onReadOnce={(tabId) => readTab(tabId, undefined, false, scenarioId, true)}
       onToggleLive={(tabId) => toggleLive(tabId)}
       onRemoveSource={(tabId) => removeSource(tabId)}
       onOpenReview={() => setDrawer('review')}
@@ -1340,10 +1608,10 @@ export function App() {
         </div>
 
         <div className="global-right">
-          {showShowcaseLink && (
-            <a href="./showcase.html" className="top-btn ghost-link">
-              <ArrowLeft size={13} />
-              <span>设计展示</span>
+          {showDesignNotesLink && (
+            <a href="./proposal.html" className="top-btn ghost-link">
+              <FileText size={13} />
+              <span>设计说明</span>
             </a>
           )}
           <button
@@ -1364,10 +1632,10 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Dual-Window Canvas */}
-      <main className={`desk-stage ${popup ? 'popped' : ''}`}>
+      {/* Main Dual-Window Canvas with Spatial Seam Corridor */}
+      <main className={`desk-stage ${popup ? 'popped' : ''}`} ref={deskStageRef}>
         {/* LEFT WINDOW: Kimi Work */}
-        <section className="kimi-window" aria-label="Kimi Work 主工作台">
+        <section className="kimi-window" ref={kimiWinRef} aria-label="Kimi Work 主工作台">
           {railOpen && (
             <aside className="kimi-rail">
               <div className="rail-top">
@@ -1390,87 +1658,178 @@ export function App() {
                 </button>
               </div>
 
-              <div className="rail-sec">项目文档</div>
-              <button type="button" className="rail-row project" onClick={() => setDrawer('docs')}>
-                <Folder size={14} />
-                <span>{scenario.project}</span>
-              </button>
-              {formalDocs.map((doc) => {
-                const updated = doc.text !== scenario.initialDocs[doc.id].text;
-                return (
-                  <button
-                    key={doc.id}
-                    type="button"
-                    data-open-docs
-                    className="rail-row doc"
-                    onClick={() => setDrawer('docs')}
-                  >
-                    <FileText size={13} />
-                    <span>{doc.docTitle.split('·')[0].trim()}</span>
-                    {updated && <Check size={12} className="doc-ok" />}
-                  </button>
-                );
-              })}
+              <div className="rail-track" ref={railTrackRef} style={primaryTheme}>
+                {/* Single Roaming Ambient Spotlight Wash behind the Agent's focused sidebar region */}
+                <div
+                  className={`rail-spotlight tone-${railSpotlightTone}`}
+                  data-rail-spotlight={railFocusTarget}
+                  aria-hidden="true"
+                  style={{
+                    transform: `translate3d(0, ${railGeom.top}px, 0)`,
+                    height: `${railGeom.height}px`,
+                  }}
+                />
 
-              {/* Auto-growing live knowledge memo right inside Project Docs */}
-              <button
-                type="button"
-                data-open-auto-notes
-                className={`rail-row doc auto-memo ${st.autoNotes.length > 1 ? 'has-live' : ''} ${memoFlash ? 'just-updated' : ''}`}
-                title="每接入或检测到新资料，Kimi 自动整理到这里"
-                onClick={() => setDrawer('docs')}
-              >
-                <Sparkles size={13} />
-                <span>实时资料备忘</span>
-                <em className="auto-count-pill" data-auto-notes-count>
-                  自动·{st.autoNotes.length}
-                </em>
-              </button>
+                {/* Delicate Vertical Cross-Session Context Bridge connecting Primary <-> Sibling Task */}
+                {showContextBridge && railGeom.bridgeHeight > 0 && (
+                  <div
+                    className={`rail-context-bridge ${syncPulse ? 'synced' : 'urgent'}`}
+                    aria-hidden="true"
+                    style={{
+                      top: `${railGeom.bridgeTop}px`,
+                      height: `${railGeom.bridgeHeight}px`,
+                    }}
+                  />
+                )}
 
-              <div className="rail-sec">同项目任务</div>
-              {scenario.tasks.map((task) => {
-                const isSelected = st.activeTask === task.id;
-                const isPrimary = task.id === 0;
-                const rowColor = COLORS[palette[task.id]];
-                const statusVal = isPrimary ? primaryTextStatus : siblingTextStatus;
-                const blinkingDot = isPrimary && isAgentWorking;
+                {/* Single Living Personal Agent Mini Orb gliding along the left ambient lane */}
+                <button
+                  type="button"
+                  className={`rail-roaming-orb tone-${railSpotlightTone}`}
+                  data-rail-roaming-orb
+                  aria-label="打开今日留意注意力简报"
+                  title={
+                    railFocusTarget === 'memo'
+                      ? 'Kimi 刚刚把常规动态整理进实时资料备忘'
+                      : railFocusTarget === 'task0' && isUrgent
+                        ? '检测到影响结论的变化，点此查看简报或拍板'
+                        : railFocusTarget === 'task1'
+                          ? `已把最新口径同步至「${scenario.tasks[1].name}」`
+                          : '点击查看今日留意 · 注意力简报'
+                  }
+                  style={{ transform: `translate3d(0, ${railGeom.orbTop}px, 0)` }}
+                  onClick={() => {
+                    if (isUrgent && railFocusTarget === 'task0') setDrawer('brief');
+                    else if (railFocusTarget === 'memo') setDrawer('memo');
+                    else setDrawer('brief');
+                  }}
+                >
+                  <Orb
+                    size={18}
+                    state={railOrbState}
+                    color={primaryColorObj.key}
+                    theme={orbTheme}
+                    trackCursor={false}
+                  />
+                </button>
 
-                return (
-                  <button
-                    key={task.id}
-                    type="button"
-                    data-task-id={task.id}
-                    data-task-status={statusVal}
-                    style={themeStyle(rowColor)}
-                    className={`rail-row task status-${statusVal} ${isSelected ? 'selected' : ''}`}
-                    aria-current={isSelected ? 'page' : undefined}
-                    onClick={() => patchWorld(scenarioId, { activeTask: task.id })}
-                  >
-                    <span className={`task-dot ${blinkingDot ? 'dot-working' : ''}`} />
-                    <span className="task-name-text">{task.name}</span>
-                    {isPrimary && primaryTextStatus === 'urgent' && (
-                      <em className="status-tag urgent" title="外部变化动摇核心假设，需你确认">
-                        待确认
+                {/* Minimal Top Personal Agent Attention Entry */}
+                <button
+                  type="button"
+                  ref={(el) => {
+                    railItemRefs.current.brief = el;
+                  }}
+                  data-open-brief
+                  className={`rail-attention-card tone-${isUrgent ? 'urgent' : anyLive ? 'watching' : 'calm'} ${drawer === 'brief' ? 'is-open' : ''} ${railFocusTarget === 'brief' ? 'has-orb' : ''}`}
+                  onClick={() => setDrawer(drawer === 'brief' ? '' : 'brief')}
+                >
+                  <span className={`rail-lane-dot brief-dot ${isUrgent ? 'urgent' : anyLive ? 'watching' : ''}`} />
+                  <div className="rail-brief-copy">
+                    <div className="rail-brief-top">
+                      <b>今日留意</b>
+                      <em className={`rail-brief-pill ${isUrgent ? 'urgent' : anyLive ? 'watching' : ''}`}>
+                        {railBriefPill}
                       </em>
-                    )}
-                    {isPrimary && primaryTextStatus === 'updated' && (
-                      <em className="status-tag updated" title="常规更新已自动记进实时备忘，未打扰你">
-                        已记
-                      </em>
-                    )}
-                    {!isPrimary && st.siblingSynced && (
-                      <em className="status-tag updated" title="已随主任务联动更新">
-                        已联动
-                      </em>
-                    )}
-                    {!isPrimary && !st.siblingSynced && isUrgent && (
-                      <em className="status-tag ripple" title="同项目主任务结论有变，建议同步此关联任务">
-                        待联动
-                      </em>
-                    )}
-                  </button>
-                );
-              })}
+                    </div>
+                    <span className="rail-brief-sub">{railBriefSub}</span>
+                  </div>
+                </button>
+
+                <div className="rail-sec">正式交付稿</div>
+                <button type="button" className="rail-row project" onClick={() => setDrawer('docs')}>
+                  <Folder size={13} className="rail-folder-ic" />
+                  <span>{scenario.project}</span>
+                </button>
+                {formalDocs.map((doc) => {
+                  const updated = doc.text !== scenario.initialDocs[doc.id].text;
+                  const impacted = Boolean(isUrgent && st.evaluation?.impacts?.some((i) => i.id === doc.id));
+                  const activeHere = drawer === 'doc-detail' && activeDocId === doc.id;
+                  return (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      data-open-doc={doc.id}
+                      className={`rail-row doc minimal ${impacted ? 'doc-impacted' : updated ? 'doc-updated' : ''} ${activeHere ? 'doc-active' : ''}`}
+                      title={`点击查看「${doc.docTitle}」原文与守护状态`}
+                      onClick={() => openDocDetail(doc.id)}
+                    >
+                      <span className={`rail-doc-pip ${impacted ? 'urgent' : updated ? 'ok' : ''}`} />
+                      <span>{doc.docTitle.split('·')[0].trim()}</span>
+                      {impacted ? (
+                        <em className="doc-mini-flag">波及</em>
+                      ) : updated ? (
+                        <Check size={12} className="doc-ok" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+
+                {/* Auto-growing live knowledge memo: calm neutral by default, flashes emerald briefly on new filing */}
+                <button
+                  type="button"
+                  ref={(el) => {
+                    railItemRefs.current.memo = el;
+                  }}
+                  data-open-auto-notes
+                  className={`rail-row doc auto-memo ${memoFlash ? 'just-updated' : ''} ${drawer === 'memo' ? 'doc-active' : ''} ${railFocusTarget === 'memo' ? 'has-orb' : ''}`}
+                  title="每接入或检测到新资料，Kimi 自动整理到这里"
+                  onClick={() => setDrawer('memo')}
+                >
+                  <span className={`rail-lane-dot memo-dot ${memoFlash || memoPulse ? 'watching' : ''}`} />
+                  <span>实时资料备忘</span>
+                  <em className="auto-count-pill" data-auto-notes-count>
+                    自动·{st.autoNotes.length}
+                  </em>
+                </button>
+
+                <div className="rail-sec">同项目任务</div>
+                {scenario.tasks.map((task) => {
+                  const isSelected = st.activeTask === task.id;
+                  const isPrimary = task.id === 0;
+                  const statusVal = isPrimary ? primaryTextStatus : siblingTextStatus;
+                  const blinkingDot = isPrimary && anyLive && !isUrgent;
+                  const refKey = isPrimary ? 'task0' : 'task1';
+                  const hasOrbHere = railFocusTarget === refKey;
+
+                  return (
+                    <button
+                      key={task.id}
+                      type="button"
+                      ref={(el) => {
+                        railItemRefs.current[refKey] = el;
+                      }}
+                      data-task-id={task.id}
+                      data-task-status={statusVal}
+                      className={`rail-row task status-${statusVal} ${isSelected ? 'selected' : ''} ${hasOrbHere ? 'has-orb' : ''}`}
+                      aria-current={isSelected ? 'page' : undefined}
+                      onClick={() => patchWorld(scenarioId, { activeTask: task.id })}
+                    >
+                      <span className={`task-dot st-${statusVal} ${blinkingDot ? 'dot-working' : ''}`} />
+                      <span className="task-name-text">{task.name}</span>
+                      {isPrimary && primaryTextStatus === 'urgent' && (
+                        <em className="status-tag urgent" title="外部变化动摇核心假设，需你拍板">
+                          待拍板
+                        </em>
+                      )}
+                      {isPrimary && primaryTextStatus === 'watching' && (
+                        <em className="status-tag watching" title="正在后台持续关注外部窗口，目前稳妥">
+                          关注中
+                        </em>
+                      )}
+                      {!isPrimary && st.siblingSynced && hasApplied && (
+                        <em className="status-tag neutral-done" title="已随主任务对齐最新口径">
+                          已对齐
+                        </em>
+                      )}
+                      {!isPrimary && !st.siblingSynced && isUrgent && (
+                        <em className="status-tag urgent-soft" title="同项目主任务结论有变，建议同步此关联任务">
+                          需同步
+                        </em>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </aside>
           )}
 
@@ -1502,7 +1861,7 @@ export function App() {
                 }}
               />
               <span
-                className={`phase-pill ${isUrgent ? 'urgent' : st.hasQuietUpdate ? 'updated' : ''}`}
+                className={`phase-pill ${isUrgent ? 'urgent' : anyLive ? 'watching' : ''}`}
                 data-phase-pill
               >
                 {phaseBadge}
@@ -1549,43 +1908,9 @@ export function App() {
                     <p className="reply-sub">{scenario.introSubtitle}</p>
 
                     <div
-                      className={`message-card-wrap ${isCardHighlighted ? 'is-highlighted' : ''} ${isUrgent ? 'is-urgent' : ''} ${st.agentPhase === 'idle' ? 'can-peek' : ''}`}
+                      className={`message-card-wrap ${isCardHighlighted ? 'is-highlighted' : ''} ${showActiveDecision ? 'is-urgent' : ''}`}
                       data-conclusion-card
                     >
-                      {st.agentPhase === 'idle' && (
-                        <button
-                          type="button"
-                          className="hover-peek-orb"
-                          aria-label="唤醒 Kimi 小球"
-                          title="点我或左滑卡片，让 Kimi 帮你持续盯着"
-                          onClick={() => activateAgent()}
-                        >
-                          <Orb size={38} state="peek" color={primaryColorObj.key} theme={orbTheme} />
-                        </button>
-                      )}
-                      {isCardHighlighted && (
-                        <div className="edge-orb-anchor">
-                          <DraggableOrb
-                            size={44}
-                            state={isUrgent ? 'urgent' : 'peek'}
-                            color={primaryColorObj.key}
-                            theme={orbTheme}
-                            dragging={dragging}
-                            onDragState={setDragging}
-                            onHot={setHot}
-                            onHoverTab={hoverTabFromEvent}
-                            onLand={handleDropLand}
-                            onClickAction={() => {
-                              if (isUrgent) setDrawer('review');
-                              else readTab(st.activeTab);
-                            }}
-                            ariaLabel={isUrgent ? '点击核对重要变化' : '拖动实体小球到右侧应用'}
-                            title={isUrgent ? '发现影响结论的变化，点击核对' : '拖到右侧外部应用即可让 Kimi 帮看那一页'}
-                            className="edge-orb"
-                          />
-                        </div>
-                      )}
-
                       <div
                         className={`swipe-shell ${swipeOffset > 20 ? 'swiping' : ''}`}
                         onPointerDown={(e) => {
@@ -1639,7 +1964,7 @@ export function App() {
                           {st.agentPhase === 'idle' && (
                             <div className="idle-trigger-row">
                               <span className="swipe-hint">
-                                <MoveLeft size={13} /> 左滑此卡片，让 Kimi 帮你持续盯着
+                                拖右侧缝隙小球到外窗，或点右侧调整习惯
                               </span>
                               <button
                                 type="button"
@@ -1647,12 +1972,12 @@ export function App() {
                                 className="btn-activate"
                                 onClick={() => activateAgent()}
                               >
-                                让 Kimi 帮盯 <ChevronRight size={13} />
+                                调整习惯 <ChevronRight size={13} />
                               </button>
                             </div>
                           )}
 
-                          {isUrgent && st.evaluation && (
+                          {showActiveDecision && st.evaluation && (
                             <div className="inline-urgent" data-proactive-cue>
                               <div className="urgent-meta">
                                 <span className="urgent-dot" />
@@ -1687,11 +2012,14 @@ export function App() {
                       </div>
                     </div>
 
-                    {/* STATE 02: Clean Stacked Tactile Setup Card (Zero Overflow) */}
+                    {/* STATE 02: Clean Stacked Tactile Setup Card (Personal Memory Proposal) */}
                     {st.agentPhase === 'configuring' && (
                       <div className="config-panel" data-config-panel>
                         <div className="config-head">
-                          <b>设置帮我跟进的方式</b>
+                          <div className="config-head-l">
+                            <b>已按你的目标和习惯拟好方案</b>
+                            <span className="cfg-memory-pill">个人上下文</span>
+                          </div>
                           <button
                             type="button"
                             className="btn-ghost"
@@ -1700,12 +2028,13 @@ export function App() {
                             收起
                           </button>
                         </div>
+                        <p className="cfg-habit-note">{scenario.personalHabit}</p>
 
                         {/* Section 1: Interactive Source Scope */}
                         <div className="cfg-block">
                           <div className="cfg-block-head">
                             <span className="cfg-k">能看哪些资料</span>
-                            <span className="cfg-sub">点选或把左边小球拖到右侧</span>
+                            <span className="cfg-sub">点选或直接拖中间悬浮球到右窗</span>
                           </div>
                           <div className="cfg-source-grid">
                             <span className="cfg-chip fixed" title="始终参考本项目初稿">
@@ -1773,7 +2102,7 @@ export function App() {
 
                           {st.alertLevel !== 2 && (
                             <div className="cfg-rules-box">
-                              <span className="cfg-rules-tag">判断标准</span>
+                              <span className="cfg-rules-tag">已记住的习惯</span>
                               <PersonalRulesBar rules={st.rules} onToggleRule={toggleRule} />
                             </div>
                           )}
@@ -1880,14 +2209,14 @@ export function App() {
                               <b>{st.evaluation.headline}</b>
                               <p>{st.evaluation.summary}</p>
                             </div>
-                            <button type="button" className="btn-inline" onClick={() => setDrawer('docs')}>
+                            <button type="button" className="btn-inline" onClick={() => setDrawer('memo')}>
                               看备忘
                             </button>
                           </div>
                         )}
 
                         {st.autoNotes.length > 1 && (
-                          <button type="button" className="auto-notes-strip clickable" onClick={() => setDrawer('docs')}>
+                          <button type="button" className="auto-notes-strip clickable" onClick={() => setDrawer('memo')}>
                             <Sparkles size={13} />
                             <span>
                               <b>已自动整理进「实时资料备忘」（{st.autoNotes.length} 条）：</b>
@@ -1900,44 +2229,10 @@ export function App() {
                         {st.snoozed && st.evaluation?.status === 'impact' && (
                           <button type="button" className="snoozed-pill" onClick={() => setDrawer('review')}>
                             <Orb size={20} state="urgent" color={primaryColorObj.key} theme={orbTheme} trackCursor={false} />
-                            <span className="snoozed-text">待你确认：{st.evaluation.cueHeadline}</span>
+                            <span className="snoozed-text">待你拍板：{st.evaluation.cueHeadline}</span>
                             <ChevronRight size={14} />
                           </button>
                         )}
-
-                        <div className={`agent-dock ${dragging ? 'lifted' : ''}`}>
-                          <DraggableOrb
-                            size={48}
-                            state={workingTab ? 'working' : anyLive ? 'working' : 'idle'}
-                            color={primaryColorObj.key}
-                            theme={orbTheme}
-                            dragging={dragging}
-                            onDragState={setDragging}
-                            onHot={setHot}
-                            onHoverTab={hoverTabFromEvent}
-                            onLand={handleDropLand}
-                            onClickAction={() => readTab(st.activeTab)}
-                          />
-                          <div className="dock-copy">
-                            <b>
-                              {dragging
-                                ? '松开，把右侧当前页交给 Kimi'
-                                : connectedKeys.length === 0
-                                  ? '拖我到右侧应用，把更多资料交给 Kimi'
-                                  : `正在帮看 ${connectedKeys.length} 个来源 · 可继续拖到右侧其他标签页`}
-                            </b>
-                            <small>
-                              连接越多，左侧「实时资料备忘」越自动汇总；也可以切去「{scenario.tasks[1].name}」体验跨任务联动
-                            </small>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn-inline"
-                            onClick={() => patchWorld(scenarioId, { activeTask: 1 })}
-                          >
-                            去关联任务 →
-                          </button>
-                        </div>
                       </>
                     )}
 
@@ -1989,19 +2284,9 @@ export function App() {
                       </div>
                     )}
 
-                    {/* Primary detected urgent change while user is in sibling task */}
-                    {isUrgent && st.evaluation ? (
+                    {/* Primary detected decision-worthy change while user is in sibling task (suppressed if Focus Shield ON) */}
+                    {showActiveDecision && st.evaluation ? (
                       <div className="cross-card-wrap" style={primaryTheme} data-cross-task-cue>
-                        <div className="edge-orb-anchor">
-                          <button
-                            type="button"
-                            className="edge-orb"
-                            aria-label="查看重要提醒"
-                            onClick={() => setDrawer('review')}
-                          >
-                            <Orb size={44} state="urgent" color={primaryColorObj.key} theme={orbTheme} />
-                          </button>
-                        </div>
                         <div className="cross-task-cue">
                           <span className="cross-task-tag urgent">
                             <i /> 同项目「{scenario.tasks[0].name}」发现关键变化
@@ -2048,7 +2333,7 @@ export function App() {
                       <div className="quiet-whisper" data-quiet-whisper>
                         <BellOff size={14} />
                         <span className="whisper-text">{whisper}</span>
-                        <button type="button" onClick={() => setDrawer('docs')}>
+                        <button type="button" onClick={() => setDrawer('memo')}>
                           看备忘
                         </button>
                       </div>
@@ -2094,7 +2379,7 @@ export function App() {
                   data-composer-input
                   value={composerText}
                   onChange={(e) => setComposerText(e.target.value)}
-                  placeholder="继续问 Kimi，或拖上方小球去右侧外部应用…"
+                  placeholder="继续问 Kimi，或拖右侧缝隙小球去外部窗口…"
                   aria-label="给 Kimi 发送消息"
                 />
                 <button
@@ -2123,6 +2408,7 @@ export function App() {
               orbColor={primaryColorObj.key}
               orbTheme={orbTheme}
               mode={drawer}
+              activeDocId={activeDocId}
               scenario={scenario}
               state={st}
               onClose={() => setDrawer('')}
@@ -2146,9 +2432,74 @@ export function App() {
               onToggleLearn={() =>
                 patchWorld(scenarioId, (cur) => ({ ...cur, learnedPreference: !cur.learnedPreference }))
               }
+              onOpenReview={() => setDrawer('review')}
+              onOpenMemo={() => setDrawer('memo')}
+              onOpenDoc={openDocDetail}
+              onSaveDocText={saveDocText}
+              onRunSelfCheck={runSelfCheck}
+              onSyncSibling={syncSiblingDirectly}
+              onToggleFocusShield={toggleFocusShield}
+              onSpotlightSource={triggerSpotlight}
+              selfChecking={selfChecking}
+              siblingHasRipple={siblingHasRipple}
             />
           )}
         </section>
+
+        {/* FREE-FLOATING SPATIAL SEAM ORB: hovers in the desktop gap between Kimi Work & 3 External Windows */}
+        {seamPos.visible && (
+          <div
+            data-seam-orb
+            className={`seam-orb-host tone-${showActiveDecision ? 'urgent' : anyLive ? 'watching' : 'calm'} ${dragging ? 'is-dragging' : ''} ${drawer ? 'is-hidden' : ''}`}
+            style={{ left: `${seamPos.x}px`, top: `${seamPos.y}px` }}
+          >
+            <div className="seam-orb-float">
+              <span className="seam-glass-ring" aria-hidden="true" />
+              <DraggableOrb
+                size={46}
+                state={
+                  showActiveDecision
+                    ? 'urgent'
+                    : workingTab
+                      ? 'working'
+                      : anyLive
+                        ? 'updated'
+                        : 'idle'
+                }
+                color={primaryColorObj.key}
+                theme={orbTheme}
+                dragging={dragging}
+                onDragState={setDragging}
+                onHotTab={setHotTab}
+                onLand={handleDropLand}
+                onClickAction={() => {
+                  if (showActiveDecision) setDrawer('review');
+                  else setDrawer('brief');
+                }}
+                ariaLabel={showActiveDecision ? '点击查看流光拍板建议，或拖动到右侧窗口' : '拖动中间悬浮球到右侧任意窗口关注'}
+                title={showActiveDecision ? '点我拍板，或继续拖去右侧其他窗口' : '拖我到右侧任意窗口开始关注，或点我看今日留意'}
+                className="seam-orb-btn"
+              />
+            </div>
+            <span className="seam-orb-ground" aria-hidden="true" />
+            <button
+              type="button"
+              className={`seam-glass-tip ${showActiveDecision ? 'urgent' : isBuffered ? 'shield' : connectedKeys.length > 0 ? 'quiet-hover' : ''}`}
+              onClick={() => {
+                if (showActiveDecision) setDrawer('review');
+                else setDrawer('brief');
+              }}
+            >
+              {showActiveDecision
+                ? '待拍板 →'
+                : isBuffered
+                  ? '专注暂存 1'
+                  : connectedKeys.length > 0
+                    ? '继续拖 / 简报'
+                    : '拖去右窗'}
+            </button>
+          </div>
+        )}
 
         {/* RIGHT WINDOW: External Desktop Apps (Chrome / Google Docs / Finder / Obsidian) */}
         {popup ? (

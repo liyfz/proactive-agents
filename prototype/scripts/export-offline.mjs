@@ -33,29 +33,3 @@ await mkdir('offline', { recursive: true });
 await writeFile('offline/index.html', data);
 await writeFile('../Kimi-Work-Personal-Agent.html', data);
 console.log('Standalone unified prototype ready:', data.length, 'bytes');
-
-// Also build self-contained interactive Showcase HTML (for GitHub Pages /showcase.html)
-const showcaseBuild = await build({
-  entryPoints: ['src/showcase-main.jsx'],
-  bundle: true,
-  format: 'iife',
-  target: ['chrome100', 'safari15'],
-  loader: { '.webp': 'dataurl' },
-  outdir: 'offline-showcase',
-  write: false,
-  minify: true,
-  define: { 'process.env.NODE_ENV': '"production"' },
-});
-const getSc = (suffix) => showcaseBuild.outputFiles.find((o) => o.path.endsWith(suffix)).text;
-const showcaseHtml = (await readFile('showcase.html', 'utf8'))
-  .replace('</head>', () => `<style>${getSc('.css')}</style></head>`)
-  .replace(
-    /<script type="module".*?<\/script>/,
-    () => `<script>${getSc('.js').replace(/<\/script/gi, '<\\/script')}</script>`,
-  );
-
-if (/<script[^>]+src=|\/assets\//.test(showcaseHtml)) {
-  throw Error('External script/asset reference detected in showcase export');
-}
-await writeFile('offline/showcase.html', showcaseHtml);
-console.log('Standalone interactive showcase ready:', showcaseHtml.length, 'bytes');

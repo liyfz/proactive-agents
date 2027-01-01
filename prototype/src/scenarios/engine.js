@@ -44,8 +44,8 @@ export const ALERT_LEVELS = [
     id: 1,
     label: '影响结论时提醒我',
     shortLabel: '影响结论时',
-    shortHint: '动摇假设才红光提醒',
-    desc: '普通更新自动记进备忘；只有动摇原稿结论时，才变红并主动提醒你核对。',
+    shortHint: '动摇假设才流光轻提醒',
+    desc: '普通更新自动记进备忘；只有动摇原稿结论时，才以柔和流光玻璃轻提醒你拍板。',
   },
   {
     id: 2,
@@ -82,6 +82,7 @@ export function createScenarioState(scenarioId) {
     activeTask: 0,
     rules: clone(sc.initialRules),
     docs: clone(sc.initialDocs),
+    docAnnotations: {},
     siblingSynced: false,
     appliedHistory: [],
     external: clone(sc.initialExternal),
@@ -92,7 +93,9 @@ export function createScenarioState(scenarioId) {
     evaluation: null,
     pendingCue: false,
     snoozed: false,
+    focusShield: false,
     learnedPreference: false,
+    selfCheckResult: null,
     logs: [
       {
         id: 'init',
@@ -297,6 +300,7 @@ function evaluateInvesting({ sc, rules, connected, docs, alertLevel }) {
         title: connected.announcements ? 'Chrome 公告' : connected.folder ? 'Finder 资料夹' : 'Docs 调研',
         detail: filteredParts[0] || '常规信息更新',
       },
+      impactTabIds: [],
       triggeredRule: {
         id: officialOnly ? 'officialOnly' : 'coreThesisOnly',
         title: officialOnly ? '只看已核实的消息' : '原稿暂时不用改',
@@ -415,13 +419,42 @@ function evaluateInvesting({ sc, rules, connected, docs, alertLevel }) {
     }
   }
 
+  const impactTabIds = [];
+  if (capacityDelayedOfficial || (ann && ann.customerPricing === 'discount')) impactTabIds.push('announcements');
+  if (supplyCapacityHit || (sup && sup.notes.some((n) => n.topic === 'margin' && (n.verified || !officialOnly)))) {
+    impactTabIds.push('supplychain');
+  }
+  if (folderMarginHit) impactTabIds.push('folder');
+
+  const deltaThesisBefore = hasCapacityImpact ? '海外二期 Q3 如期投产' : '综合毛利率维持 23.5%';
+  const deltaThesisAfter = firedByRumor
+    ? '出现未核实传闻，标注待核实'
+    : hasCapacityImpact && hasMarginImpact
+      ? '投产延至 Q4，且报价下调 3.5%'
+      : hasCapacityImpact
+        ? '延至 Q4，全年出货预计 -12%'
+        : '大客户降价 3.5%，毛利率承压至 21.4%';
+  const deltaSummaryBefore = '维持「买入」· 目标价 68 元';
+  const deltaSummaryAfter = firedByRumor
+    ? '会前补充核实提示，暂不改评级'
+    : '盈利预测待重算，目标价需复核';
+  const deltaPeerBefore = '24.5x PE（基于 Q3 率先放量）';
+  const deltaPeerAfter = firedByRumor
+    ? '附注盘中传闻待核实'
+    : '放量/毛利前提动摇，建议下调溢价区间';
+
   const shouldInterrupt = alertLevel >= 1;
   return {
     status: 'impact',
     shouldInterrupt,
+    impactTabIds,
     metrics,
     headline,
     cueHeadline,
+    decisionPrompt: firedByRumor
+      ? `收到关于${hasCapacityImpact ? '投产排期' : '客户报价'}的未证实消息，要不要先记入备忘、暂不改正式研报？`
+      : `${headline}，是否同步下调研报假设，并把新口径传给「同业估值对标」？`,
+    verifyEstimate: '约 10 秒',
     summary: '已定位研报两处正式章节，并顺带发现同项目「同业估值对标」受影响。',
     crossSourceSummary: `已交叉核对 ${sourceCount} 个外部来源（${connectedNames}，共 ${totalItems} 条）：锁定「${headline}」，联动定位 2 份正式文档与 1 个关联任务。`,
     sourceNode: {
@@ -438,24 +471,34 @@ function evaluateInvesting({ sc, rules, connected, docs, alertLevel }) {
       {
         id: 'thesis',
         kind: 'doc',
+        sourceTabId: impactTabIds[0] || 'announcements',
         docTitle: docs.thesis.docTitle,
         section: docs.thesis.section,
+        deltaBefore: deltaThesisBefore,
+        deltaAfter: deltaThesisAfter,
         oldText: docs.thesis.text,
         proposedText: proposedThesis,
       },
       {
         id: 'summary',
         kind: 'doc',
+        sourceTabId: impactTabIds[0] || 'announcements',
         docTitle: docs.summary.docTitle,
         section: docs.summary.section,
+        deltaBefore: deltaSummaryBefore,
+        deltaAfter: deltaSummaryAfter,
         oldText: docs.summary.text,
         proposedText: proposedSummary,
       },
       {
         id: 'peer',
         kind: 'sibling_task',
+        sourceTabId: impactTabIds[0] || 'announcements',
+        contextHandoff: `自动传给该任务：${headline} → 提示复核 24.5x PE 溢价假设`,
         docTitle: docs.peer.docTitle,
         section: docs.peer.section,
+        deltaBefore: deltaPeerBefore,
+        deltaAfter: deltaPeerAfter,
         oldText: docs.peer.text,
         proposedText: proposedPeer,
       },
@@ -556,6 +599,7 @@ function evaluateResearch({ sc, rules, connected, docs, alertLevel }) {
         title: lab ? 'Finder 测试数据' : notes ? 'Obsidian 组会' : 'Chrome arXiv',
         detail: lab ? `${decayCount}/${threshold} 批 60°C 衰减` : '暂未触发修订条件',
       },
+      impactTabIds: [],
       triggeredRule: {
         id: lab ? 'reversalOnly' : 'empiricalOnly',
         title: lab ? '满 3 批独立电芯' : '只看带数据论文',
@@ -677,12 +721,22 @@ function evaluateResearch({ sc, rules, connected, docs, alertLevel }) {
     }),
   ];
 
+  const impactTabIds = [];
+  if (hasDecayReversal) impactTabIds.push('lablog');
+  if (hasPaperImpact) impactTabIds.push('arxiv');
+  if (hasNoteImpact) impactTabIds.push('notes');
+
   return {
     status: 'impact',
     shouldInterrupt: alertLevel >= 1,
+    impactTabIds,
     metrics,
     headline,
     cueHeadline,
+    decisionPrompt: hasDecayReversal
+      ? `${observation}，是否收窄正文「宽温域稳定」结论，并在「补充材料图表排版」中增补 60°C 曲线？`
+      : `${headline}，是否同步核对正文两节与「补充材料图表排版」？`,
+    verifyEstimate: '约 10 秒',
     summary: '已定位论文两处章节，并顺带发现同项目「补充材料图表排版」需同步增补高温曲线。',
     crossSourceSummary: `已交叉核对 ${sourceCount} 个外部来源（${connectedNames}，共 ${totalItems} 条）：锁定高温衰减反例，联动定位 2 处论文章节与 1 个关联图表任务。`,
     sourceNode: {
@@ -709,24 +763,44 @@ function evaluateResearch({ sc, rules, connected, docs, alertLevel }) {
       {
         id: 'results',
         kind: 'doc',
+        sourceTabId: impactTabIds[0] || 'lablog',
         docTitle: docs.results.docTitle,
         section: docs.results.section,
+        deltaBefore: '宽温域具备优异长循环稳定性',
+        deltaAfter: hasDecayReversal
+          ? `限定 25°C 常温，补充 ${decayCount} 批 60°C 衰减`
+          : '收窄宽温域结论，标注高温风险',
         oldText: docs.results.text,
         proposedText: proposedResults,
       },
       {
         id: 'related',
         kind: 'doc',
+        sourceTabId: hasPaperImpact ? 'arxiv' : impactTabIds[0] || 'lablog',
         docTitle: docs.related.docTitle,
         section: docs.related.section,
+        deltaBefore: '尚缺乏 60°C 高温公开实测对比',
+        deltaAfter: hasPaperImpact
+          ? firedByUnverifiedPaper
+            ? '提及预印本待核实数据'
+            : '补充 Joule 2026 高温实测对照'
+          : '补充高温界面阻抗演化局限',
         oldText: docs.related.text,
         proposedText: proposedRelated,
       },
       {
         id: 'figures',
         kind: 'sibling_task',
+        sourceTabId: impactTabIds[0] || 'lablog',
+        contextHandoff: hasDecayReversal
+          ? `自动传给该任务：${batchList} 高温衰减数据 → 增补 Fig. S2 第 4 栏`
+          : `自动传给该任务：60°C 高温风险 → 补充 Fig. S2 对照说明`,
         docTitle: docs.figures.docTitle,
         section: docs.figures.section,
+        deltaBefore: 'Fig. S2 仅排 25°C 常温三栏',
+        deltaAfter: hasDecayReversal
+          ? `增补第 4 栏：${batchList} 高温曲线`
+          : '增补 60°C 高温界面对照栏位',
         oldText: docs.figures.text,
         proposedText: proposedFigures,
       },

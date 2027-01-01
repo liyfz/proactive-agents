@@ -18,6 +18,7 @@ import {
   FileSpreadsheet,
   BookOpen,
   Sparkles,
+  Maximize2,
 } from 'lucide-react';
 import { Orb } from '../Orb';
 import {
@@ -42,6 +43,13 @@ function AppIcon({ appType, size = 13 }) {
   if (appType === 'docs') return <FileText size={size} className="app-ic docs" />;
   if (appType === 'obsidian') return <BookOpen size={size} className="app-ic obsidian" />;
   return <FolderOpen size={size} className="app-ic finder" />;
+}
+
+function getScopeNoun(appType) {
+  if (appType === 'finder') return '这个文件夹';
+  if (appType === 'docs') return '这份协作文档';
+  if (appType === 'obsidian') return '这篇本地笔记';
+  return '这个网页';
 }
 
 function BulkEditModal({ title, hint, placeholder, initialRaw, onSave, onClose }) {
@@ -136,7 +144,7 @@ function SimTriggerBar({ hint, sim, onSimNoise, onSimImpact }) {
   );
 }
 
-function InvestingAnnouncementsView({ data, onUpdate, sim, simHint, onSimNoise, onSimImpact }) {
+function InvestingAnnouncementsView({ data, onUpdate, sim, simHint, onSimNoise, onSimImpact, spotlighted }) {
   return (
     <>
       <div className="ext-head">
@@ -145,8 +153,15 @@ function InvestingAnnouncementsView({ data, onUpdate, sim, simHint, onSimNoise, 
       </div>
 
       <div className="ext-feed">
-        {data.items.map((item, idx) => (
-          <article key={item.id} className={`ext-card ${item.impactType === 'capacity_delay' ? 'hot-card' : ''}`}>
+        {data.items.map((item, idx) => {
+          const isHot = item.impactType === 'capacity_delay';
+          const isSpot = Boolean(spotlighted && (isHot || idx === 0));
+          return (
+          <article
+            key={item.id}
+            data-spotlighted={isSpot ? 'true' : undefined}
+            className={`ext-card ${isHot ? 'hot-card' : ''} ${isSpot ? 'is-spotlighted' : ''}`}
+          >
             <div className="ext-card-head">
               <button
                 type="button"
@@ -174,12 +189,14 @@ function InvestingAnnouncementsView({ data, onUpdate, sim, simHint, onSimNoise, 
                 {item.official ? <CheckCircle2 size={11} /> : <ShieldAlert size={11} />}
                 {item.source}
               </button>
+              {isSpot && <span className="spotlight-pill">正在对照此原文</span>}
               <time>{item.time}</time>
             </div>
             <h4>{item.title}</h4>
             <p>{item.text}</p>
           </article>
-        ))}
+          );
+        })}
       </div>
     </>
   );
@@ -288,7 +305,7 @@ function InvestingFolderView({ data, sim, simHint, onSimNoise, onSimImpact }) {
   );
 }
 
-function ResearchLabLogView({ data, onUpdate, sim, simHint, onSimNoise, onSimImpact }) {
+function ResearchLabLogView({ data, onUpdate, sim, simHint, onSimNoise, onSimImpact, spotlighted }) {
   const [editing, setEditing] = useState(false);
   const signalLabels = { positive: '常温正常', decay: '60°C 衰减', minor: '例行备注' };
 
@@ -313,8 +330,13 @@ function ResearchLabLogView({ data, onUpdate, sim, simHint, onSimNoise, onSimImp
         {data.entries.map((entry, idx) => {
           const isDecay = entry.signal === 'decay' || entry.signal === 'fatigue';
           const isNew = String(entry.id).startsWith('imp-') || String(entry.id).startsWith('noise-');
+          const isSpot = Boolean(spotlighted && isDecay && idx < 2);
           return (
-            <article key={entry.id} className={`ext-card finder-row ${isDecay ? 'fatigue-card' : ''}`}>
+            <article
+              key={entry.id}
+              data-spotlighted={isSpot ? 'true' : undefined}
+              className={`ext-card finder-row ${isDecay ? 'fatigue-card' : ''} ${isSpot ? 'is-spotlighted' : ''}`}
+            >
               <div className="ext-card-head">
                 <div className="ext-person">
                   <span className={`file-badge ${isDecay ? 'decay' : ''}`}>
@@ -446,6 +468,55 @@ function ResearchObsidianView({ data, onUpdate, sim, simHint, onSimNoise, onSimI
   );
 }
 
+function getMiniPreviewRows(scenarioId, tabId, data) {
+  if (scenarioId === 'investing' && tabId === 'announcements') {
+    return (data.items || []).slice(0, 2).map((i) => ({
+      id: i.id,
+      title: i.title,
+      meta: i.source,
+      hot: i.impactType === 'capacity_delay',
+    }));
+  }
+  if (scenarioId === 'investing' && tabId === 'supplychain') {
+    return (data.notes || []).slice(0, 2).map((n) => ({
+      id: n.id,
+      title: n.text,
+      meta: n.author,
+      hot: Boolean(n.verified && n.topic !== 'neutral'),
+    }));
+  }
+  if (scenarioId === 'investing' && tabId === 'folder') {
+    return (data.files || []).slice(0, 2).map((f) => ({
+      id: f.id,
+      title: f.fileName,
+      meta: `${f.time} · ${f.size}`,
+      hot: f.impactType === 'margin_cut',
+    }));
+  }
+  if (scenarioId === 'research' && tabId === 'lablog') {
+    return (data.entries || []).slice(0, 2).map((e) => ({
+      id: e.id,
+      title: e.fileName || e.participant,
+      meta: e.signal === 'decay' ? '60°C 衰减' : e.week,
+      hot: e.signal === 'decay',
+    }));
+  }
+  if (scenarioId === 'research' && tabId === 'arxiv') {
+    return (data.papers || []).slice(0, 2).map((p) => ({
+      id: p.id,
+      title: p.title,
+      meta: p.venue,
+      hot: Boolean(p.empirical && p.challengesGap),
+    }));
+  }
+  return (data.items || []).slice(0, 2).map((n) => ({
+    id: n.id,
+    title: n.title,
+    meta: n.author,
+    hot: n.impactType === 'temp_reversal',
+  }));
+}
+
 export function ExternalWindow({
   style,
   orbColor = 'blue',
@@ -457,14 +528,15 @@ export function ExternalWindow({
   onUpdateExternal,
   onSimNoise,
   onSimImpact,
-  connectedTab,
-  edgeState = 'none',
+  connected = {},
+  getTabEdgeState,
   evaluationHeadline = '',
-  stale,
-  working,
+  isTabStale,
+  workingTab,
   dragging,
-  hot,
-  dropProps,
+  hotTab,
+  spotlightTab = null,
+  makeDropProps,
   onReadOnce,
   onToggleLive,
   onRemoveSource,
@@ -475,19 +547,19 @@ export function ExternalWindow({
   landingRef,
 }) {
   const anchorRef = useRef(null);
-  const tabMeta = scenario.tabs.find((t) => t.id === activeTab) || scenario.tabs[0];
-  const scopeNoun =
-    tabMeta.appType === 'finder'
-      ? '这个文件夹'
-      : tabMeta.appType === 'docs'
-        ? '这篇协作文档'
-        : tabMeta.appType === 'obsidian'
-          ? '这篇本地笔记'
-          : '这个网页';
+  const focusTab = scenario.tabs.find((t) => t.id === activeTab) || scenario.tabs[0];
+  const secondaryTabs = scenario.tabs.filter((t) => t.id !== focusTab.id);
+
+  const focusConn = connected[focusTab.id];
+  const focusEdge = getTabEdgeState(focusTab.id);
+  const focusWorking = workingTab === focusTab.id;
+  const focusStale = isTabStale(focusTab.id);
+  const focusHot = hotTab === focusTab.id;
+  const focusScopeNoun = getScopeNoun(focusTab.appType);
 
   useLayoutEffect(() => {
     const ball = anchorRef.current?.querySelector('.orb');
-    if (!ball || !working || !landingRef.current) return;
+    if (!ball || !focusWorking || !landingRef.current) return;
     const pt = landingRef.current;
     landingRef.current = null;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !ball.animate) return;
@@ -503,256 +575,381 @@ export function ExternalWindow({
       ],
       { duration: 480, easing: 'cubic-bezier(.28,.4,.26,1)' },
     );
-  }, [working, landingRef]);
+  }, [focusWorking, landingRef]);
 
   return (
-    <section
-      {...dropProps}
-      style={style}
-      data-work-window
-      data-edge-state={edgeState}
-      className={`ext-window edge-${edgeState} ${working ? 'ext-scanning' : ''} ${hot ? 'ext-hot' : ''} ${dragging ? 'ext-active' : ''} ${detached ? 'ext-detached' : ''}`}
-    >
-      {working && <div className="ext-scan-beam" aria-hidden="true" />}
-      {/* External Desktop App Switcher Bar (3 real apps) */}
-      <div className="ext-tabs">
-        <WindowLights />
-        {scenario.tabs.map((tab) => (
+    <div className={`ext-desktop ${detached ? 'ext-detached' : ''}`} style={style} data-ext-desktop>
+      {/* PRIMARY EXPANDED EXTERNAL APP WINDOW (TOP) */}
+      <section
+        {...makeDropProps(focusTab.id)}
+        data-work-window
+        data-app-window={focusTab.id}
+        data-source={focusTab.id}
+        data-edge-state={focusEdge}
+        className={`ext-window ext-primary-win edge-${focusEdge} ${focusWorking ? 'ext-scanning' : ''} ${focusHot ? 'ext-hot' : ''} ${dragging ? 'ext-active' : ''}`}
+      >
+        {focusWorking && <div className="ext-scan-beam" aria-hidden="true" />}
+
+        <div className="ext-win-bar">
+          <WindowLights />
+          <div className="ext-win-title">
+            <AppIcon appType={focusTab.appType} size={13} />
+            <b>{focusTab.appName}</b>
+            <span className="ext-win-sep">·</span>
+            <span>{focusTab.fullLabel || focusTab.label}</span>
+          </div>
+          <span className={`ext-state-chip st-${focusEdge}`}>
+            {focusEdge === 'urgent'
+              ? '待拍板'
+              : focusEdge === 'watching' || focusEdge === 'scanning'
+                ? '关注中'
+                : focusEdge === 'paused'
+                  ? '已暂停'
+                  : '未授权'}
+          </span>
           <button
-            key={tab.id}
             type="button"
-            data-source={tab.id}
-            aria-pressed={tab.id === activeTab}
-            onClick={() => onSelectTab(tab.id)}
+            className="icon ext-pop"
+            data-popout
+            title={detached ? '合并窗口' : '弹出独立桌面区'}
+            aria-label={detached ? '合并窗口' : '弹出独立桌面区'}
+            onClick={onToggleWindow}
           >
-            <AppIcon appType={tab.appType} size={12.5} />
-            <span className="tab-app-name">{tab.appName}</span>
-            <span>{tab.label}</span>
+            {detached ? <Columns2 size={14} /> : <ArrowUpRight size={14} />}
           </button>
-        ))}
-        <button
-          type="button"
-          className="icon ext-pop"
-          data-popout
-          title={detached ? '合并窗口' : '弹出独立外部窗口'}
-          aria-label={detached ? '合并窗口' : '弹出独立外部窗口'}
-          onClick={onToggleWindow}
-        >
-          {detached ? <Columns2 size={15} /> : <ArrowUpRight size={15} />}
-        </button>
-      </div>
+        </div>
 
-      {/* Authentic External App Location Bar */}
-      <div className={`ext-address-bar app-${tabMeta.appType}`}>
-        {tabMeta.appType === 'browser' && (
-          <div className="addr-pill">
-            <Lock size={11} />
-            <span>{tabMeta.address}</span>
-          </div>
-        )}
-        {tabMeta.appType === 'docs' && (
-          <div className="addr-docs">
-            <FileText size={13} className="app-ic docs" />
-            <span className="addr-text">{tabMeta.address}</span>
-            <span className="doc-collabs" aria-hidden="true">
-              <i>L</i>
-              <i>W</i>
-            </span>
-          </div>
-        )}
-        {tabMeta.appType === 'obsidian' && (
-          <div className="addr-obsidian">
-            <BookOpen size={13} className="app-ic obsidian" />
-            <span className="addr-text">{tabMeta.address}</span>
-          </div>
-        )}
-        {tabMeta.appType === 'finder' && (
-          <div className="addr-finder">
-            <FolderOpen size={13} className="app-ic finder" />
-            <span className="addr-text">{tabMeta.address}</span>
-          </div>
-        )}
-        <span className="ext-app-badge">{tabMeta.badgeText}</span>
-      </div>
-
-      <div className="ext-body" key={`${scenario.id}-${activeTab}`}>
-        {scenario.id === 'investing' && activeTab === 'announcements' && (
-          <InvestingAnnouncementsView
-            data={external.announcements}
-            onUpdate={(next) => onUpdateExternal('announcements', next)}
-            sim={scenario.simulations.announcements}
-            simHint={tabMeta.simHint}
-            onSimNoise={() => onSimNoise('announcements')}
-            onSimImpact={() => onSimImpact('announcements')}
-          />
-        )}
-        {scenario.id === 'investing' && activeTab === 'supplychain' && (
-          <InvestingSupplyView
-            data={external.supplychain}
-            onUpdate={(next) => onUpdateExternal('supplychain', next)}
-            sim={scenario.simulations.supplychain}
-            simHint={tabMeta.simHint}
-            onSimNoise={() => onSimNoise('supplychain')}
-            onSimImpact={() => onSimImpact('supplychain')}
-          />
-        )}
-        {scenario.id === 'investing' && activeTab === 'folder' && (
-          <InvestingFolderView
-            data={external.folder}
-            sim={scenario.simulations.folder}
-            simHint={tabMeta.simHint}
-            onSimNoise={() => onSimNoise('folder')}
-            onSimImpact={() => onSimImpact('folder')}
-          />
-        )}
-        {scenario.id === 'research' && activeTab === 'lablog' && (
-          <ResearchLabLogView
-            data={external.lablog}
-            onUpdate={(next) => onUpdateExternal('lablog', next)}
-            sim={scenario.simulations.lablog}
-            simHint={tabMeta.simHint}
-            onSimNoise={() => onSimNoise('lablog')}
-            onSimImpact={() => onSimImpact('lablog')}
-          />
-        )}
-        {scenario.id === 'research' && activeTab === 'arxiv' && (
-          <ResearchArxivView
-            data={external.arxiv}
-            onUpdate={(next) => onUpdateExternal('arxiv', next)}
-            sim={scenario.simulations.arxiv}
-            simHint={tabMeta.simHint}
-            onSimNoise={() => onSimNoise('arxiv')}
-            onSimImpact={() => onSimImpact('arxiv')}
-          />
-        )}
-        {scenario.id === 'research' && activeTab === 'notes' && (
-          <ResearchObsidianView
-            data={external.notes}
-            onUpdate={(next) => onUpdateExternal('notes', next)}
-            sim={scenario.simulations.notes}
-            simHint={tabMeta.simHint}
-            onSimNoise={() => onSimNoise('notes')}
-            onSimImpact={() => onSimImpact('notes')}
-          />
-        )}
-      </div>
-
-      {/* Perched Canvas-Edge Companion Orb: plain-language everyday status */}
-      {connectedTab && (
-        <div
-          ref={anchorRef}
-          data-ext-edge-orb
-          className={`ext-edge-companion state-${edgeState}`}
-        >
-          {edgeState === 'urgent' ? (
-            <button
-              type="button"
-              className="edge-pill urgent"
-              data-ext-open-review
-              onClick={onOpenReview}
-              title={evaluationHeadline || '点击在左侧 Kimi 窗内核对修改'}
-            >
-              <Orb size={32} state="urgent" color={orbColor} theme={orbTheme} trackCursor={false} />
-              <div className="edge-pill-copy">
-                <b>发现关键变化</b>
-                <small>
-                  <ArrowLeft size={11} /> 去左侧 Kimi 核对
-                </small>
-              </div>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={`edge-pill ${edgeState}`}
-              onClick={onOpenBoundaries}
-              title="点击调整帮看偏好与权限"
-            >
-              <Orb
-                size={28}
-                state={working ? 'working' : edgeState === 'updated' ? 'updated' : connectedTab.live ? 'working' : 'idle'}
-                color={orbColor}
-                theme={orbTheme}
-                trackCursor={false}
-              />
-              <span className="edge-pill-text">
-                {working
-                  ? '正在核对原稿…'
-                  : edgeState === 'updated'
-                    ? '有新内容，暂不影响原稿'
-                    : connectedTab.live
-                      ? `Kimi 正在帮看${scopeNoun}`
-                      : '已读一次，暂停自动看'}
+        {/* Authentic External App Location Bar */}
+        <div className={`ext-address-bar app-${focusTab.appType}`}>
+          {focusTab.appType === 'browser' && (
+            <div className="addr-pill">
+              <Lock size={11} />
+              <span>{focusTab.address}</span>
+            </div>
+          )}
+          {focusTab.appType === 'docs' && (
+            <div className="addr-docs">
+              <FileText size={13} className="app-ic docs" />
+              <span className="addr-text">{focusTab.address}</span>
+              <span className="doc-collabs" aria-hidden="true">
+                <i>L</i>
+                <i>W</i>
               </span>
-            </button>
+            </div>
+          )}
+          {focusTab.appType === 'obsidian' && (
+            <div className="addr-obsidian">
+              <BookOpen size={13} className="app-ic obsidian" />
+              <span className="addr-text">{focusTab.address}</span>
+            </div>
+          )}
+          {focusTab.appType === 'finder' && (
+            <div className="addr-finder">
+              <FolderOpen size={13} className="app-ic finder" />
+              <span className="addr-text">{focusTab.address}</span>
+            </div>
+          )}
+          <span className="ext-app-badge">{focusTab.badgeText}</span>
+        </div>
+
+        <div className="ext-body" key={`${scenario.id}-${focusTab.id}`}>
+          {scenario.id === 'investing' && focusTab.id === 'announcements' && (
+            <InvestingAnnouncementsView
+              data={external.announcements}
+              onUpdate={(next) => onUpdateExternal('announcements', next)}
+              sim={scenario.simulations.announcements}
+              simHint={focusTab.simHint}
+              onSimNoise={() => onSimNoise('announcements')}
+              onSimImpact={() => onSimImpact('announcements')}
+              spotlighted={spotlightTab === 'announcements'}
+            />
+          )}
+          {scenario.id === 'investing' && focusTab.id === 'supplychain' && (
+            <InvestingSupplyView
+              data={external.supplychain}
+              onUpdate={(next) => onUpdateExternal('supplychain', next)}
+              sim={scenario.simulations.supplychain}
+              simHint={focusTab.simHint}
+              onSimNoise={() => onSimNoise('supplychain')}
+              onSimImpact={() => onSimImpact('supplychain')}
+            />
+          )}
+          {scenario.id === 'investing' && focusTab.id === 'folder' && (
+            <InvestingFolderView
+              data={external.folder}
+              sim={scenario.simulations.folder}
+              simHint={focusTab.simHint}
+              onSimNoise={() => onSimNoise('folder')}
+              onSimImpact={() => onSimImpact('folder')}
+            />
+          )}
+          {scenario.id === 'research' && focusTab.id === 'lablog' && (
+            <ResearchLabLogView
+              data={external.lablog}
+              onUpdate={(next) => onUpdateExternal('lablog', next)}
+              sim={scenario.simulations.lablog}
+              simHint={focusTab.simHint}
+              onSimNoise={() => onSimNoise('lablog')}
+              onSimImpact={() => onSimImpact('lablog')}
+              spotlighted={spotlightTab === 'lablog'}
+            />
+          )}
+          {scenario.id === 'research' && focusTab.id === 'arxiv' && (
+            <ResearchArxivView
+              data={external.arxiv}
+              onUpdate={(next) => onUpdateExternal('arxiv', next)}
+              sim={scenario.simulations.arxiv}
+              simHint={focusTab.simHint}
+              onSimNoise={() => onSimNoise('arxiv')}
+              onSimImpact={() => onSimImpact('arxiv')}
+            />
+          )}
+          {scenario.id === 'research' && focusTab.id === 'notes' && (
+            <ResearchObsidianView
+              data={external.notes}
+              onUpdate={(next) => onUpdateExternal('notes', next)}
+              sim={scenario.simulations.notes}
+              simHint={focusTab.simHint}
+              onSimNoise={() => onSimNoise('notes')}
+              onSimImpact={() => onSimImpact('notes')}
+            />
           )}
         </div>
-      )}
 
-      <div className={`ext-connect ${connectedTab ? 'linked' : ''}`}>
-        {working ? (
-          <>
-            <Sparkles size={14} className="ext-scan-ic" />
-            <span>Kimi 正在读取「{tabMeta.appName} · {tabMeta.fullLabel || tabMeta.label}」并同步进备忘…</span>
-          </>
-        ) : connectedTab ? (
-          <>
-            <LockKeyhole size={14} />
-            <span className="ext-status-text">
-              {stale ? '有新内容待同步' : `仅允许看${scopeNoun}`}
-            </span>
-            {stale && (
-              <button type="button" className="btn-inline" onClick={() => onReadOnce(activeTab)}>
-                重新同步
+        {/* Perched Canvas-Edge Companion Orb: clean 2-color semantics (green = watching, red = decide) */}
+        {focusConn && (
+          <div ref={anchorRef} data-ext-edge-orb className={`ext-edge-companion state-${focusEdge}`}>
+            {focusEdge === 'urgent' ? (
+              <button
+                type="button"
+                className="edge-pill urgent"
+                data-ext-open-review
+                onClick={onOpenReview}
+                title={evaluationHeadline || '点击在左侧 Kimi 窗内核对修改'}
+              >
+                <Orb size={30} state="urgent" color={orbColor} theme={orbTheme} trackCursor={false} />
+                <div className="edge-pill-copy">
+                  <b>发现关键变化</b>
+                  <small>
+                    <ArrowLeft size={11} /> 去左侧拍板
+                  </small>
+                </div>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`edge-pill ${focusEdge}`}
+                onClick={onOpenBoundaries}
+                title="点击调整关注偏好与权限"
+              >
+                <Orb
+                  size={26}
+                  state={focusWorking ? 'working' : focusConn.live ? 'updated' : 'idle'}
+                  color={orbColor}
+                  theme={orbTheme}
+                  trackCursor={false}
+                />
+                <span className="edge-pill-text">
+                  {focusWorking
+                    ? '正在核对原稿…'
+                    : focusConn.live
+                      ? `正在关注${focusScopeNoun} · 稳妥`
+                      : '已读一次 · 暂停关注'}
+                </span>
               </button>
             )}
-            <button
-              type="button"
-              role="switch"
-              data-live-toggle
-              aria-checked={connectedTab.live}
-              className="live-switch"
-              onClick={() => onToggleLive(activeTab)}
-            >
-              <span>自动盯新变化</span>
-              <span className="switch" />
-            </button>
-            <button
-              type="button"
-              className="icon"
-              title="停止查看此外部资料"
-              aria-label="移除此来源"
-              data-remove-source
-              onClick={() => onRemoveSource(activeTab)}
-            >
-              <X size={14} />
-            </button>
-          </>
-        ) : (
-          <>
-            <LockKeyhole size={14} />
-            <span>外部应用 · 尚未交给 Kimi</span>
-            <span className="flex" />
-            <button
-              type="button"
-              className="btn-inline"
-              data-connect-once
-              onClick={() => onReadOnce(activeTab)}
-            >
-              <Plus size={14} /> 让 Kimi 帮看{scopeNoun}
-            </button>
-          </>
-        )}
-      </div>
-
-      {dragging && (
-        <div className="ext-drop-overlay">
-          <div className="ext-drop-card">
-            <span className={`drop-ring ${hot ? 'hot' : ''}`} />
-            <b>{hot ? `松开，让 Kimi 帮看${scopeNoun}` : '拖到这里，把这一页交给 Kimi'}</b>
-            <small>只看{scopeNoun}，不会访问其他网页或文件夹</small>
           </div>
+        )}
+
+        <div className={`ext-connect ${focusConn ? 'linked' : ''}`}>
+          {focusWorking ? (
+            <>
+              <Sparkles size={14} className="ext-scan-ic" />
+              <span>正在读取「{focusTab.appName} · {focusTab.label}」并同步进备忘…</span>
+            </>
+          ) : focusConn ? (
+            <>
+              <LockKeyhole size={13} />
+              <span className="ext-status-text">
+                {focusStale ? '有新内容待同步' : `仅允许看${focusScopeNoun}`}
+              </span>
+              {focusStale && (
+                <button type="button" className="btn-inline" onClick={() => onReadOnce(focusTab.id)}>
+                  重新同步
+                </button>
+              )}
+              <button
+                type="button"
+                role="switch"
+                data-live-toggle
+                aria-checked={focusConn.live}
+                className="live-switch"
+                onClick={() => onToggleLive(focusTab.id)}
+              >
+                <span>持续关注</span>
+                <span className="switch" />
+              </button>
+              <button
+                type="button"
+                className="icon"
+                title="停止关注此外部资料"
+                aria-label="移除此来源"
+                data-remove-source
+                onClick={() => onRemoveSource(focusTab.id)}
+              >
+                <X size={14} />
+              </button>
+            </>
+          ) : (
+            <>
+              <LockKeyhole size={13} />
+              <span>拖小球到此窗口即可仅看{focusScopeNoun}</span>
+              <span className="flex" />
+              <button
+                type="button"
+                className="btn-inline"
+                data-connect-once
+                onClick={() => onReadOnce(focusTab.id)}
+              >
+                <Plus size={13} /> 关注{focusScopeNoun}
+              </button>
+            </>
+          )}
         </div>
-      )}
-    </section>
+
+        {dragging && (
+          <div className="ext-drop-overlay">
+            <div className={`ext-drop-card ${focusHot ? 'hot' : ''}`}>
+              <span className={`drop-ring ${focusHot ? 'hot' : ''}`} />
+              <b>{focusHot ? `松开，关注${focusTab.appName} · ${focusTab.label}` : `拖到这里，只看${focusScopeNoun}`}</b>
+              <small>落点即权限，不影响下方另外两扇窗口</small>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* TWO INDEPENDENT SECONDARY EXTERNAL APP WINDOWS (BOTTOM SIDE-BY-SIDE) */}
+      <div className="ext-mini-grid">
+        {secondaryTabs.map((tab) => {
+          const conn = connected[tab.id];
+          const edge = getTabEdgeState(tab.id);
+          const isWorking = workingTab === tab.id;
+          const isHot = hotTab === tab.id;
+          const scopeNoun = getScopeNoun(tab.appType);
+          const rows = getMiniPreviewRows(scenario.id, tab.id, external[tab.id]);
+          const sim = scenario.simulations[tab.id];
+
+          return (
+            <section
+              key={tab.id}
+              {...makeDropProps(tab.id)}
+              data-app-window={tab.id}
+              data-source={tab.id}
+              data-edge-state={edge}
+              className={`ext-window ext-mini-win edge-${edge} ${isWorking ? 'ext-scanning' : ''} ${isHot ? 'ext-hot' : ''} ${dragging ? 'ext-active' : ''}`}
+            >
+              {isWorking && <div className="ext-scan-beam mini" aria-hidden="true" />}
+
+              <div className="ext-mini-head" onClick={() => onSelectTab(tab.id)}>
+                <WindowLights />
+                <div className="ext-mini-title">
+                  <AppIcon appType={tab.appType} size={12} />
+                  <b>{tab.appName}</b>
+                  <span>{tab.label}</span>
+                </div>
+                <span className={`ext-state-chip mini st-${edge}`}>
+                  {edge === 'urgent'
+                    ? '待拍板'
+                    : edge === 'watching' || edge === 'scanning'
+                      ? '关注中'
+                      : '未授权'}
+                </span>
+                <button
+                  type="button"
+                  className="icon mini-expand"
+                  title={`展开「${tab.appName} · ${tab.label}」`}
+                  aria-label={`展开${tab.label}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectTab(tab.id);
+                  }}
+                >
+                  <Maximize2 size={11.5} />
+                </button>
+              </div>
+
+              <div className="ext-mini-path">{tab.address}</div>
+
+              <div className="ext-mini-body" onClick={() => onSelectTab(tab.id)}>
+                {rows.map((r) => (
+                  <div key={r.id} className={`mini-row ${r.hot ? 'hot' : ''}`}>
+                    <span className="mini-row-title">{r.title}</span>
+                    <small>{r.meta}</small>
+                  </div>
+                ))}
+              </div>
+
+              <div className={`ext-mini-foot ${conn ? 'linked' : ''}`}>
+                {conn ? (
+                  <>
+                    <Orb
+                      size={18}
+                      state={edge === 'urgent' ? 'urgent' : isWorking ? 'working' : 'updated'}
+                      color={orbColor}
+                      theme={orbTheme}
+                      trackCursor={false}
+                    />
+                    {edge === 'urgent' ? (
+                      <button type="button" className="mini-urgent-btn" onClick={onOpenReview}>
+                        待拍板 →
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="mini-sim-btn"
+                        onClick={() => onSimImpact(tab.id)}
+                        title="模拟此窗口出现关键更新"
+                      >
+                        {sim.impactLabel}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="icon mini-rm"
+                      aria-label={`停止关注${tab.label}`}
+                      title="停止关注"
+                      onClick={() => onRemoveSource(tab.id)}
+                    >
+                      <X size={12} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="mini-drop-hint">拖球到此或</span>
+                    <button
+                      type="button"
+                      className="mini-connect-btn"
+                      data-connect-tab={tab.id}
+                      onClick={() => onReadOnce(tab.id)}
+                    >
+                      <Plus size={11} /> 关注
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {dragging && (
+                <div className="ext-drop-overlay mini">
+                  <div className={`ext-drop-card mini ${isHot ? 'hot' : ''}`}>
+                    <span className={`drop-ring mini ${isHot ? 'hot' : ''}`} />
+                    <b>{isHot ? `松手关注${tab.label}` : `拖到${scopeNoun}`}</b>
+                  </div>
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </div>
   );
 }
